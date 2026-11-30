@@ -183,6 +183,9 @@ reply, then closes again.
 
 ## Install
 
+Or let Claude Code do it: copy [`installer-skill/install-hey-claude`](installer-skill/install-hey-claude) into
+`%USERPROFILE%\.claude\skills\` and ask Claude to install Hey Claude. It asks before every download.
+
 ```powershell
 git clone https://github.com/shawnm07/Hey-Claude.git
 cd Hey-Claude

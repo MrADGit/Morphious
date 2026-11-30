@@ -24,3 +24,6 @@ headsup/
 duck-state.json
 skills-examples/**/config.json
 skills-examples/**/token.json
+
+# Upload copy of the installer skill (rebuilt from installer-skill/)
+installer-skill/*.zip
