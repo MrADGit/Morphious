@@ -31,6 +31,7 @@ import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
+from pathlib import Path
 
 # A private user32 handle so these signatures never clash with hey_claude.py's
 _u32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -54,6 +55,7 @@ _sig(_u32.GetParent, wt.HWND, wt.HWND)
 _sig(_u32.GetWindowLongW, ctypes.c_long, wt.HWND, ctypes.c_int)
 _sig(_u32.SetWindowLongW, ctypes.c_long, wt.HWND, ctypes.c_int, ctypes.c_long)
 _sig(_u32.ShowWindow, wt.BOOL, wt.HWND, ctypes.c_int)
+_sig(_u32.SendMessageW, ctypes.c_ssize_t, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 _sig(_u32.SetWindowPos, wt.BOOL, wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT)
 _sig(_u32.SetForegroundWindow, wt.BOOL, wt.HWND)
 _sig(_u32.BringWindowToTop, wt.BOOL, wt.HWND)
@@ -81,6 +83,51 @@ PEEK_CLICK_GUARD_S = 0.25      # ignore clicks right after the pill drops (aimed
 
 ICON = dict(restart="\ue72c", power="\ue7e8", gear="", close="", send="", mic="", copy="", stop="",
             down="", add="", folder="", check="", cancel="", up="")
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [("a", wt.DWORD), ("b", wt.WORD), ("c", wt.WORD), ("d", ctypes.c_ubyte * 8)]
+
+
+class _PROPKEY(ctypes.Structure):
+    _fields_ = [("fmtid", _GUID), ("pid", wt.DWORD)]
+
+
+class _PROPVAR(ctypes.Structure):
+    _fields_ = [("vt", wt.USHORT), ("r1", wt.USHORT), ("r2", wt.USHORT), ("r3", wt.USHORT),
+                ("p", ctypes.c_void_p), ("p2", ctypes.c_void_p)]
+
+
+def _set_app_identity(hwnd):
+    """Give the chat window the same taskbar identity as the pinned launcher (launcher/HeyClaude.exe): app ID,
+    icon and name, and "relaunch = HeyClaude.exe", so the open chat groups under the pinned Hey Claude icon (not
+    Python's) and pinning the open chat pins the launcher."""
+    here = Path(__file__).resolve().parent
+    props = {5: "HeyClaude.App",                                            # System.AppUserModel.ID
+             2: '"' + str(here / "launcher" / "HeyClaude.exe") + '"',       # .RelaunchCommand
+             3: str(here / "launcher" / "hey-claude.ico") + ",0",           # .RelaunchIconResource
+             4: "Hey Claude"}                                               # .RelaunchDisplayNameResource
+    shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+    iid = _GUID(0x886D8EEB, 0x8CF2, 0x4446, (ctypes.c_ubyte * 8)(0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99))
+    store = ctypes.c_void_p()
+    shell32.SHGetPropertyStoreForWindow.argtypes = [wt.HWND, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p)]
+    hr = shell32.SHGetPropertyStoreForWindow(hwnd, ctypes.byref(iid), ctypes.byref(store))
+    if hr != 0 or not store:
+        raise OSError(f"SHGetPropertyStoreForWindow failed ({hr & 0xFFFFFFFF:#x})")
+    vtbl = ctypes.cast(ctypes.cast(store, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+    set_value = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_PROPKEY),
+                                   ctypes.POINTER(_PROPVAR))(vtbl[6])
+    release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])
+    fmt = _GUID(0x9F4C2855, 0x9F79, 0x4B39, (ctypes.c_ubyte * 8)(0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3))
+    try:
+        for pid in (2, 3, 4, 5):                       # the ID goes last: the others are read when it's set
+            buf = ctypes.create_unicode_buffer(props[pid])
+            v = _PROPVAR(vt=31, p=ctypes.cast(buf, ctypes.c_void_p))   # VT_LPWSTR (the store copies it)
+            hr = set_value(store, ctypes.byref(_PROPKEY(fmt, pid)), ctypes.byref(v))
+            if hr != 0:
+                raise OSError(f"SetValue({pid}) failed ({hr & 0xFFFFFFFF:#x})")
+    finally:
+        release(store)
 
 
 def _primary():
@@ -253,6 +300,19 @@ class Hud:
             ctypes.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(self.hwnd), 33, ctypes.byref(pref), 4)
         except Exception:
             pass
+        try:                                                             # the app icon (taskbar, Alt+Tab)
+            from tray import load_icon
+            ico = Path(__file__).resolve().parent / "launcher" / "hey-claude.ico"
+            for which, size in ((0, 16), (1, 32)):                       # ICON_SMALL, ICON_BIG
+                h = load_icon(ico, size)
+                if h:
+                    _u32.SendMessageW(self.hwnd, 0x80, which, h)          # WM_SETICON
+        except Exception as e:
+            self.log(f"HUD: no app icon ({e!r}).")
+        try:
+            _set_app_identity(self.hwnd)
+        except Exception as e:
+            self.log(f"HUD: couldn't set the taskbar identity ({e!r}).")
         _u32.ShowWindow(self.hwnd, 0)
         # Never in any screenshot: not the program's own (screen context, `hey_claude.py --screens`, which runs
         # as a separate process) and not other capture tools. It stays fully visible on the monitor.
@@ -324,6 +384,10 @@ class Hud:
 
     def quit(self):
         self.q.put(("quit",))
+
+    def open_chat_async(self):
+        """From any thread (tray icon, taskbar launcher): open the chat window."""
+        self.q.put(("open_chat",))
 
     @contextlib.contextmanager
     def capture_hidden(self):
@@ -1369,6 +1433,18 @@ class Hud:
                 a["done"]()
         return True
 
+    def _taskbar(self, on):
+        """The open chat is a normal app window: a taskbar button (grouped under the pinned Hey Claude icon) and
+        an Alt+Tab entry. The pill and the hidden HUD are tool windows with neither. Windows only picks up the
+        change while the window is hidden, so a visible window is hidden first (_show_window shows it again)."""
+        ex = _u32.GetWindowLongW(self.hwnd, -20)
+        new = ((ex & ~0x80) | 0x40000) if on else ((ex | 0x80) & ~0x40000)   # TOOLWINDOW / APPWINDOW
+        if new != ex:
+            if self.visible:
+                _u32.ShowWindow(self.hwnd, 0)
+                self.visible = False
+            _u32.SetWindowLongW(self.hwnd, -20, new)
+
     def _show_window(self):
         if not self.visible:
             _u32.ShowWindow(self.hwnd, 4)                                  # SW_SHOWNOACTIVATE
@@ -1378,6 +1454,7 @@ class Hud:
     def _hide_window(self):
         _u32.ShowWindow(self.hwnd, 0)
         self.visible = False
+        self._taskbar(False)
         self.mode, self.peek, self.expanded = "hidden", False, False
         self.hide_at, self.lingering = None, False
         self.pill_pos = self.chat_pos = None           # next time: back in the middle
@@ -1532,6 +1609,7 @@ class Hud:
         self._header_status()
         st = self.status
         self._chat_status(*(st if st else ("done", "", "", None)))
+        self._taskbar(True)
         self._show_window()
         self._scroll_bottom(instant=True)
         self._animate(target, 1.0, 0.26, done=lambda: (self._scroll_bottom(instant=True), self._comp_layout()))
@@ -1663,6 +1741,8 @@ class Hud:
                     msg[2].set()
         elif kind == "f20":
             self._f20(msg[1])
+        elif kind == "open_chat":
+            self.open_chat()
         elif kind == "quit":
             self.root.quit()
             return "quit"

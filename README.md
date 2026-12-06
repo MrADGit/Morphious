@@ -36,6 +36,14 @@ conversation, or hold **F20** to talk.
   said over ongoing music is still spotted.
 - **Instant actions** with no model call (~0.2 s): open/close apps, exact volume, media keys,
   maximize/minimize, the time and date, plus any **script skills** you've taught it (see below).
+- **Timers, alarms and a stopwatch** with their own window and sound effects. "Set a timer for 10 minutes for
+  pasta", "wake me up at 7", "set an alarm for 6:45 every weekday", "start the stopwatch", "lap", "show my
+  timers". When one goes off, a window pops up on top without stealing your keyboard and a soft chime loops
+  (the volume is raised to at least 35% while it rings, then put back). Say "Hey Claude, stop" or "snooze".
+  Everything survives a restart. Nothing rings while the computer is asleep.
+- **Tray icon and taskbar app.** Left-click the tray icon to open the chat; right-click for New conversation,
+  Timers & alarms, Restart and Shut down. Pin the "Hey Claude" app to the taskbar: it opens the chat, or starts
+  Hey Claude first if it's shut down. Closing the chat hides it to the tray.
 - **The right model for the job.** Simple commands go to Haiku. Screen, tasks, calendar and multi-step work
   go to Sonnet. Research, writing and planning go to Opus. Say "use Opus…" to choose. Each model is a
   long-running `claude -p` session, so there's no start-up delay.
@@ -49,8 +57,9 @@ conversation, or hold **F20** to talk.
 - **Memory.** `permanent.md` holds things you tell it to remember. `learned.md` is its own notes, reviewed
   automatically at the end of every conversation, including after a restart.
 - **Safety first.** Claude Code's auto permission mode checks every action. Destructive or outward-facing
-  actions always get a confirmation question. **Sending email is behind a code-enforced approval lock**
-  (`approval_gate.py`): Send is blocked unless you said or typed a clear "yes" to its question in the last 90 seconds.
+  actions always get a confirmation question. **Sending email and installing software are behind a code-enforced
+  approval lock** (`approval_gate.py`): Send, and install commands (winget, `wsl --install`, msiexec, pip, npm…),
+  are blocked unless you said or typed a clear "yes" to its question in the last 90 seconds. One yes allows one.
 
 ### The HUD and chat window
 
@@ -66,7 +75,8 @@ conversation, or hold **F20** to talk.
 | Gear ⚙ → **New conversation** | Starts a new log. The old one is kept, and memories and settings carry over. |
 | Gear ⚙ → **Restart / Shut down Hey Claude** | Restarts or quits the program (not the computer). Click twice to confirm; it stops anything in progress. After a shutdown it starts again at your next sign-in. |
 | Drag the chat's **title bar**, or drag the **pill** | Moves it anywhere, like a normal window. A click on the pill still opens the chat (right where you moved it). |
-| **X**, **Esc** or **F20** | Closes the chat and puts it (and the pill) back in the middle. Otherwise it stays on top while you work. |
+| **X**, **Esc** or **F20** | Closes the chat (to the tray) and puts it (and the pill) back in the middle. Otherwise it stays on top while you work. |
+| Click the **tray icon** or the pinned **Hey Claude** app | Opens the chat. The app also starts Hey Claude if it's shut down. |
 
 Each message has a copy button (or right-click it). At the top of the chat you can load the previous
 conversation.
@@ -221,6 +231,13 @@ $action = New-ScheduledTaskAction -Execute "$dir\.venv\Scripts\pythonw.exe" -Arg
 Register-ScheduledTask -TaskName "Hey Claude" -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME)
 ```
 
+**Taskbar app (optional):** build the small launcher and add it to the Start menu, then right-click
+**Hey Claude** in the Start menu → **Pin to taskbar** (Windows doesn't let programs pin themselves):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File launcheruild.ps1
+```
+
 ## Make it yours
 
 On first run Hey Claude creates its private workspace files, which are git-ignored and never leave your computer:
@@ -280,7 +297,11 @@ A few details that took some figuring out:
 | `audioduck.py` | Turns the laptop's volume down while listening, restores it exactly (crash-safe) |
 | `skills-examples/` | Sample skills, copied to `workspace/skills/` on first run |
 | `relaunch.py` | Starts Hey Claude again after *Restart Hey Claude* |
-| `approval_gate.py` | Claude Code `PreToolUse` hook that enforces the email-send approval lock |
+| `tray.py` | The notification-area icon and its menu |
+| `clock.py` | Timers, alarms and stopwatch: state, voice phrases, synthesized sounds, a command line |
+| `clock_ui.py` | The timers / alarms / stopwatch window |
+| `launcher/` | `HeyClaude.exe` source (C#), its icon, and `build.ps1` (compiles it, adds the Start-menu shortcut) |
+| `approval_gate.py` | Claude Code `PreToolUse` hook that enforces the approval lock (email Send, installs) |
 | `tools/` | Gmail compose / send helpers (browser only; no email API access) |
 | `workspace/CLAUDE.example.md` | Template for the assistant's instructions |
 

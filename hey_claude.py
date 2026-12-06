@@ -58,6 +58,7 @@ import numpy as np
 import sounddevice as sd
 
 from skills import normalize as normalize_cmd
+import clock
 
 # ================================================================= settings
 
@@ -1680,6 +1681,13 @@ class LocalActions:
             return time.strftime("It's %I:%M %p.").replace(" 0", " ")
         if re.fullmatch(r"(what'?s|what is) (the date|today'?s date|today)|what day is (it|today)( today)?", c):
             return time.strftime("It's %A, %B %d.").replace(" 0", " ")
+        before = clock.load()                          # timers, alarms, stopwatch (clock.py / clock_ui.py)
+        reply = clock.handle_voice(c)
+        if reply is not None:
+            after = clock.load()
+            if any(before[k] != after[k] for k in ("timers", "alarms", "stopwatch")):
+                self.last_undo = ("clock", {k: before[k] for k in ("timers", "alarms", "stopwatch")})
+            return reply
         # Simple, self-evident actions reply "[silent] ...": no voice, just a brief "Done" on the pill.
         m = re.fullmatch(r"(?:(?:set|turn|put|change|make|bring)\s+(?:the\s+)?(?:volume|sound|audio)\s+"
                          r"(?:up\s+|down\s+)?(?:to\s+|at\s+)?|(?:volume|sound)\s+(?:to\s+|at\s+)?)"
@@ -2776,6 +2784,9 @@ class Listener:
                 allow_foreground()
                 os.startfile(f"shell:AppsFolder\\{app[1]}")
                 reply = f"[silent] Reopened {app[0]}."
+            elif kind == "clock":                      # put timers / alarms / stopwatch back as they were
+                clock.edit(lambda s: s.update({k: v for k, v in args[0].items() if k != "show"}))
+                reply = "[silent] Put your timers and alarms back."
             elif kind == "skill":
                 sk, values, undo_value = args[0], args[1], (args[2] if len(args) > 2 else None)
                 fresh = {s.id: s for s in self.skills.load()}.get(sk.id)
@@ -2840,6 +2851,13 @@ class Listener:
             self.voiceid.forget()
             reply = "Okay, I forgot your voice. Voice match is off until you set it up again."
             force_model = "local"                      # (skip the other instant actions below)
+        if force_model is None and not is_answer and reply is None:
+            try:
+                reply = clock.handle_ringing(c)         # an alarm / timer is ringing: "stop", "snooze"
+            except Exception as e:
+                log(f"Clock: {e!r}")
+            if reply is not None:
+                force_model = "local"
         if force_model is None:
             if UNDO_RE.fullmatch(c):
                 reply, skill_note = self.undo_last(ctx)
@@ -2948,6 +2966,19 @@ class Listener:
         "stop" stops the task; anything else is added to the running task (Claude sees it mid-task)."""
         ctx, typed = self.busy, source == "typed"
         c = normalize_cmd(command)
+        try:
+            ring_reply = clock.handle_ringing(c)        # "stop" while an alarm rings means the alarm
+        except Exception:
+            ring_reply = None
+        if ring_reply is not None:
+            self.chatlog.append("user", command, source=source)
+            if not typed:
+                self.ui.chat_add({"role": "user", "text": command, "source": "voice", "t": time.time()})
+            log(f"COMMAND while {ctx['label']} works (clock): {command} -> {ring_reply}")
+            self.finish_reply({"command": command, "t0": t0, "typed": typed, "source": source, "is_answer": False,
+                               "session": None, "model": None, "label": None, "body": None, "verify_skill": None,
+                               "followups": [], "handler": "local", "skill_name": None, "undo": None}, ring_reply)
+            return
         if STOP_TASK_RE.fullmatch(c):
             log(f"FOLLOW-UP '{command}': stopping the running task.")
             if not typed:
@@ -3341,6 +3372,8 @@ def end_program(ui, action, listener=None):
                 ui.toast("Couldn't restart (see hey-claude.log).", 5)
                 return
         log("Restarting (gear menu)." if action == "restart" else "Shutting down (gear menu).")
+        if TRAY is not None:
+            TRAY.remove()                              # or a dead tray icon stays until you hover it
         threading.Timer(4, lambda: os._exit(0)).start()      # in case an audio call below hangs
         if listener is not None:
             for tidy in (listener.voice.stop, listener.ducker.restore):
@@ -3350,6 +3383,9 @@ def end_program(ui, action, listener=None):
                     log(f"Cleaning up before exit: {e!r}")
         os._exit(0)                                    # exit code 0: Task Scheduler doesn't start it again
     threading.Thread(target=go, daemon=True).start()
+
+
+TRAY = None                                            # the notification-area icon (tray.py), once started
 
 
 def start_relauncher() -> bool:
@@ -3473,6 +3509,10 @@ def main():
         overlay, chatlog = Overlay(), None
     else:
         from chatlog import ChatLog
+        try:                                           # group the chat window under the pinned taskbar icon
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("HeyClaude.App")
+        except Exception:
+            pass
         chatlog = ChatLog(CONV_DIR, CONTEXT_WINDOW_S, log)
         try:
             from hud import Hud
@@ -3496,6 +3536,23 @@ def main():
     if not single_instance():
         return
     kill_children_with_me()
+    if hasattr(overlay, "open_chat_async"):           # tray icon: open the chat, restart, shut down
+        try:
+            from tray import Tray
+            globals()["TRAY"] = Tray(HERE / "launcher" / "hey-claude.ico", overlay.open_chat_async,
+                                     lambda a: clock.request_show() if a == "clock" else overlay.on_action(a), log)
+        except Exception as e:
+            log(f"Tray icon unavailable: {e!r}")
+    try:                                              # timers / alarms / stopwatch window (clock_ui.py)
+        from clock_ui import ClockWindow
+        try:
+            from hud import _set_app_identity
+        except Exception:
+            _set_app_identity = None
+        ClockWindow(overlay.root, getattr(overlay, "S", 1.0), HERE / "launcher" / "hey-claude.ico",
+                    _set_app_identity, get_volume, set_volume, log)
+    except Exception as e:
+        log(f"Clock window unavailable: {e!r}")
     use_normal_priority()                            # the scheduled task starts us below normal (choppy voice)
 
     def worker():

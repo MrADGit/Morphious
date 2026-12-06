@@ -27,3 +27,11 @@ skills-examples/**/token.json
 
 # Upload copy of the installer skill (rebuilt from installer-skill/)
 installer-skill/*.zip
+
+# Timers / alarms state, and files rebuilt on the fly
+workspace/clock.json
+workspace/clock.lock
+workspace/clock.tmp
+sounds/
+launcher/HeyClaude.exe
+launcher/build/
