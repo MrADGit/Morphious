@@ -6,6 +6,9 @@ Hey Claude's on-screen HUD: the status pill, and the chat window it opens into.
   * Touch the top-center edge of the screen with the mouse and an idle pill drops down; move
     away and it slides back up. Hover the pill to preview the latest messages, click it to open
     the chat window. Tap F20 to open / close the chat; HOLD F20 to talk (like saying "Hey Claude").
+  * Timers and alarms (clock_engine.py decides what rings): a ringing alarm or timer drops the pill down as a
+    ring card (big time, label, Dismiss, Snooze / +1 min); the dropped idle pill lists running timers, the next
+    alarms and the stopwatch, and clicking one opens the timers panel inside the chat window.
   * The chat window: scroll back through the conversation, type prompts, start a new
     conversation (gear menu). It stays on top until X, Esc or F20 closes it. Saying "Hey Claude"
     while it's open swaps the text box for a listening panel; the spoken command and its reply
@@ -263,8 +266,9 @@ class Hud:
     LISTEN_BG, LISTEN_EDGE = "#1a2238", "#2f4580"
     COLORS = {"listen": "#5b8cff", "think": "#f5a524", "act": "#a78bfa", "done": "#34d399",
               "error": "#f87171", "ask": "#5b8cff", "idle": "#d97757",
-              "notice": "#f5a524"}
-    PULSING = {"listen", "think", "act"}
+              "notice": "#f5a524", "ring": "#d97757"}
+    PULSING = {"listen", "think", "act", "ring"}
+    STATUS_PULSING = {"listen", "think", "act"}     # listener states that take the pill over from a ring card
     ALPHA = 0.97
 
     def __init__(self, log=print, chatlog=None):
@@ -328,6 +332,9 @@ class Hud:
         self.esc_was_down, self.f20_poll, self.f20_was = False, False, (False, 0.0)
         self.listening, self.listen_text, self.chip_kind = False, "", None
         self.speaking_now, self.mic_reason, self.menu_open = False, None, False
+        self.net_ok, self.net_queued = True, 0           # offline status, shown on the pill (E3)
+        self.clock, self.ring_shown, self.ring_sig, self.ring_toasted = None, False, None, False   # clock_engine
+        self.chip_sig, self.clock_view, self.clock_t = None, None, 0.0
         self.indicator, self.toast_until, self.inp_focused = None, 0.0, False
         self.msgs, self.blocks, self.content_h, self.view_h = [], [], 0, max(1, self.CH // 2)
         self.sy = self.sy_target = 0.0
@@ -335,6 +342,7 @@ class Hud:
         self.prev_loaded, self.sent, self.sent_i = None, [], None
         self.err_t = 0.0
         self.drag, self.pill_pos, self.chat_pos = None, None, None   # dragged positions (reset on close / hide)
+        self.web = None                         # webchat.WebChat: the Claude-app-style chat window (start_web)
         self._activity_baseline()
         if chatlog is not None:
             try:
@@ -373,6 +381,10 @@ class Hud:
     def chat_reset(self, manual=False):
         self.q.put(("reset", manual))
 
+    def chat_load(self, msgs, current):
+        """An older conversation was picked back up ("Continue this chat"): show it."""
+        self.q.put(("load", [dict(m) for m in msgs], current))
+
     def speaking(self, on: bool):
         self.q.put(("speaking", bool(on)))
 
@@ -388,6 +400,57 @@ class Hud:
     def open_chat_async(self):
         """From any thread (tray icon, taskbar launcher): open the chat window."""
         self.q.put(("open_chat",))
+
+    # ---- for the web chat window only (the classic chat ignores these)
+    def chat_event(self, ev: dict):
+        """A live step while a model works: tool call, tool result, thinking."""
+        self.q.put(("event", dict(ev)))
+
+    def usage(self, u: dict):
+        self.q.put(("usage", dict(u or {})))
+
+    def net(self, ok: bool, queued: int = 0):
+        self.q.put(("net", bool(ok), int(queued)))
+
+    def theme(self, t: dict):
+        self.q.put(("theme", dict(t or {})))
+
+    def pick(self, p: dict):
+        self.q.put(("pick", dict(p or {})))
+
+    def labels(self, d: dict):
+        """Exact model names ("Opus 5.5") changed."""
+        self.q.put(("labels", dict(d or {})))
+
+    def attach_clock(self, engine):
+        """clock_engine.ClockEngine (Tk thread): the ring card and the running-timer chips come from it."""
+        self.clock = engine
+
+    def open_clock_async(self, tab="timers"):
+        """From any thread: open the timers / alarms / stopwatch panel."""
+        self.q.put(("open_clock", tab))
+
+    def start_web(self, init_fn):
+        """Use the Claude-app-style chat window (chat_window.py). Falls back to the classic chat on failure."""
+        try:
+            from webchat import WebChat
+            self.web = WebChat(self, self.log, init_fn)
+        except Exception as e:
+            self.log(f"Chat window unavailable ({e!r}); using the classic chat.")
+            self.web = None
+
+    @property
+    def web_ok(self) -> bool:
+        return self.web is not None and self.web.ok
+
+    def web_action(self, a):
+        """From the web chat (its link thread): typed messages are mirrored here too (pill preview)."""
+        if a and a[0] == "clock_view":                 # the timers panel opened / closed (state awareness)
+            self.clock_view = (a[1] if len(a) > 1 else None) or None
+            return
+        if a and a[0] == "send" and len(a) > 1:
+            self.q.put(("add_local", {"role": "user", "text": a[1], "source": "typed", "t": time.time()}))
+        self._act(a[0] if len(a) == 1 else a)          # one-word actions as plain strings (stop/restart fast paths)
 
     @contextlib.contextmanager
     def capture_hidden(self):
@@ -416,9 +479,32 @@ class Hud:
             b.bind("<Leave>", lambda e, b=b: b.config(bg="#27272a"))
             b.bind("<Button-1>", lambda e, a=action: (self._act(a), "break")[1])
         self.btns.grid_remove()
+        # the ring card's buttons (flat labels: crisp at any scale)
+        self.f_title_n, self.f_ring = ("Segoe UI Semibold", 12), ("Segoe UI Semibold", 22)
+        self.ring_row = tk.Frame(fr, bg=self.BG)
+        self.ring_row.grid(row=2, column=1, columnspan=2, sticky="w", pady=(12, 0))
+        self.ring_main = self._flat_btn(self.ring_row, "Dismiss", lambda: self._ring_btn("dismiss"), primary=True)
+        self.ring_main.pack(side="left")
+        self.ring_more = self._flat_btn(self.ring_row, "", lambda: self._ring_btn("more"))
+        self.ring_more.pack(side="left", padx=(8, 0))
+        self.ring_row.grid_remove()
+        # running timers / alarms / stopwatch on the dropped idle pill
+        self.chip_row = tk.Frame(fr, bg=self.BG)
+        self.chip_row.grid(row=3, column=1, columnspan=2, sticky="w", pady=(10, 0))
+        self.chip_row.grid_remove()
+        self.chip_lbls = []
         for widget in (fr, self.title, self.detail, self.dot):
             self._bind_pill(widget)
             widget.configure(cursor="hand2")
+
+    def _flat_btn(self, parent, text, fn, primary=False):
+        bg, hv = ("#d97757", "#e48a6c") if primary else ("#27272a", "#3f3f46")
+        b = tk.Label(parent, text=text, font=("Segoe UI Semibold", 10), fg="#1b1209" if primary else self.FG, bg=bg,
+                     cursor="hand2", padx=16, pady=5)
+        b.bind("<Enter>", lambda e: b.config(bg=hv))
+        b.bind("<Leave>", lambda e: b.config(bg=bg))
+        b.bind("<ButtonRelease-1>", lambda e: (fn(), "break")[1])
+        return b
 
     def _bind_pill(self, widget):
         """Click = open the chat; press and drag = move the pill."""
@@ -440,6 +526,7 @@ class Hud:
     def _fill_preview(self, width):
         for c in self.prev_rows.winfo_children():
             c.destroy()
+        self.prev_foot.config(text=self._peek_sub(), fg=self.MUTED if self.net_ok else self.COLORS["notice"])
         last = [m for m in self.msgs if m.get("role") in ("user", "assistant")][-3:]
         wrap = max(120, width - 40 - self.px(56))
         avg = max(1.0, self.f_small.measure("abcdefghijklmnopqrstuvwxyz ") / 27)
@@ -930,7 +1017,7 @@ class Hud:
         # meta line: who · model · time  [mic]  [copy]
         my = y + bh + px(4)
         who = "You" if you else "Claude"
-        label = MODEL_LABEL.get(m.get("handler", ""), "")
+        label = m.get("label") or MODEL_LABEL.get(m.get("handler", ""), "")
         if m.get("handler") == "skill":
             sk = str(m.get("skill") or "")
             label = "Skill" + (f": {sk[:28]}" if sk else "")
@@ -1374,10 +1461,10 @@ class Hud:
 
     def _header_status(self):
         st = self.status
-        if self.speaking_now:
-            text, state = "Speaking", "done"
-        elif st and st[0] == "listen":
+        if st and st[0] == "listen":                    # (also while it finishes talking: early listening)
             text, state = "Listening", "listen"
+        elif self.speaking_now:
+            text, state = "Speaking", "done"
         elif st and st[0] in ("think", "act"):
             text, state = st[1], st[0]
         elif self.mic_reason == "on battery":
@@ -1470,6 +1557,9 @@ class Hud:
         self.detail.config(text=detail)               # never shortened: it must match what's spoken
         self.detail.grid() if detail else self.detail.grid_remove()
         self.btns.grid() if state == "listen" else self.btns.grid_remove()
+        self.title.config(font=self.f_ring if state == "ring" else self.f_title_n)
+        self.ring_row.grid() if state == "ring" else self.ring_row.grid_remove()
+        self._chips_hide()                             # the dropped idle pill adds them back (_chips_update)
         self.pill_state = state
 
     def _pill_target(self):
@@ -1519,23 +1609,148 @@ class Hud:
         self.hide_at, self.lingering = None, False
         if self._cursor_in(self.geo, self.px(4)):
             self.peek = True; self.peek_t0 = 0.0
-            self._pill_config("idle", "Hey Claude", "Click to open the chat  ·  F20")
+            self._pill_config("idle", "Hey Claude", self._peek_sub())
             self._pill_show()
             return
         on, off = self._pill_target()
         cur = self.geo
         self._animate((cur[0], off[1], cur[2], cur[3]), 0.0, 0.18, _ease_in, done=self._hide_window)
 
+    def _peek_sub(self) -> str:
+        """The idle pill's second line: how to open the chat, or that it's offline (and what's waiting)."""
+        if not self.net_ok:
+            n = self.net_queued
+            return "Offline  ·  " + (f"{n} request{'s' if n != 1 else ''} waiting for the internet" if n
+                                     else "requests wait until it's back")
+        return "Click to open the chat  ·  F20"
+
     def _peek_show(self):
         self.peek, self.peek_t0 = True, time.time()
-        self._pill_config("idle", "Hey Claude", "Click to open the chat  ·  F20")
+        self._pill_config("idle", "Hey Claude", self._peek_sub())
+        self._chips_update(time.time())
         self._pill_show()
 
     def _pill_click(self, e=None):
         if self.peek and time.time() - self.peek_t0 < PEEK_CLICK_GUARD_S:
             return "break"
+        if self.ring_shown and self.clock is not None:
+            ring = self.clock.ringing()
+            self.open_clock(ring[0][0] + "s" if ring else "timers")
+            return "break"
         self.open_chat()
         return "break"
+
+    # ============================================================ timers and alarms (clock_engine.py)
+    def open_clock(self, tab="timers"):
+        """Open the timers / alarms / stopwatch panel in the chat window (Tk thread)."""
+        tab = tab if tab in ("timers", "alarms", "stopwatch") else "timers"
+        if self.web_ok:
+            if self.mode == "pill" and not self.ring_shown:
+                self.peek = self.expanded = False
+                self.hide_at, self.lingering = None, False
+                self._pill_hide()
+            self.web.show()
+            self.web.send({"t": "clock", "tab": tab})
+            return
+        try:                                           # no chat window: say what's set instead
+            import clock
+            text = clock.describe()
+        except Exception as e:
+            text = f"The timers panel needs the chat window ({e!r})."
+        self._handle(("toast", text, 6.0))
+
+    def _ring_btn(self, which):
+        if self.clock is None:
+            return
+        try:
+            self.clock.dismiss() if which == "dismiss" else self.clock.more()
+        except Exception as e:
+            self.log(f"Clock button failed: {e!r}")
+        self.clock_t = 0.0
+        self._clock_logic(time.time())
+
+    def _clock_logic(self, now):
+        """The ring card while something rings (unless the listener is listening / working), and the running
+        timer chips on the dropped idle pill."""
+        if self.clock is None or now - self.clock_t < 0.1:
+            return
+        self.clock_t = now
+        card = self.clock.ring_card()
+        st = self.status
+        busy = bool(st and st[0] in self.STATUS_PULSING)
+        if card and self.mode == "chat":               # the classic chat is open: a note in it instead
+            if not self.ring_toasted:
+                self.ring_toasted = True
+                self._toast(f"{card[0]}  ·  {card[1]}. Say “stop” or “snooze”.", 8)
+            return
+        self.ring_toasted = bool(card) and self.ring_toasted
+        if card and not busy:
+            if not self.ring_shown or card != self.ring_sig:
+                self.ring_shown, self.ring_sig = True, card
+                self.peek = self.expanded = False
+                self.hide_at, self.lingering = None, False
+                self.prev_fr.place_forget()
+                self._pill_config("ring", card[0], card[1])
+                self.ring_more.config(text=card[2] or "")
+                if card[2]:
+                    self.ring_more.pack(side="left", padx=(8, 0))
+                else:
+                    self.ring_more.pack_forget()
+                self._pill_show()
+            return
+        if self.ring_shown:
+            self.ring_shown, self.ring_sig = False, None
+            if busy:
+                self._pill_config(st[0], st[1], st[2])
+                self._pill_show()
+            elif self.mode == "pill":
+                self._pill_hide()
+            return
+        if self.mode == "pill" and self.peek:
+            self._chips_update(now)
+
+    def _chips_update(self, now):
+        try:
+            import clock                               # settings.json "pill_timer_chips" (re-read when it changes)
+            on = clock.cfg("pill_timer_chips", True)
+        except Exception:
+            on = True
+        chips = self.clock.chips(now) if (self.clock is not None and on) else []
+        if len(chips) > 4:
+            chips = chips[:3] + [("timers", f"+{len(chips) - 3} more")]
+        sig = tuple(tab for tab, _ in chips)
+        if sig != self.chip_sig:
+            self.chip_sig = sig
+            for lbl in self.chip_lbls:
+                lbl.destroy()
+            self.chip_lbls = []
+            for tab, text in chips:
+                lbl = tk.Label(self.chip_row, text=text, font=self.f_small, fg=self.FG, bg="#27272a", cursor="hand2",
+                               padx=9, pady=3)
+                lbl.pack(side="left", padx=(0, 6))
+                lbl.bind("<Enter>", lambda e, b=lbl: b.config(bg="#3f3f46"))
+                lbl.bind("<Leave>", lambda e, b=lbl: b.config(bg="#27272a"))
+                lbl.bind("<ButtonRelease-1>", lambda e, t=tab: (self._chip_click(t), "break")[1])
+                self.chip_lbls.append(lbl)
+            self.chip_row.grid() if chips else self.chip_row.grid_remove()
+            if self.mode == "pill" and self.visible:
+                self._pill_show()                      # new size
+        else:
+            for lbl, (tab, text) in zip(self.chip_lbls, chips):
+                if lbl.cget("text") != text:
+                    lbl.config(text=text)
+
+    def _chips_hide(self):
+        if self.chip_sig:
+            for lbl in self.chip_lbls:
+                lbl.destroy()
+            self.chip_lbls, self.chip_sig = [], None
+        self.chip_row.grid_remove()
+
+    def _chip_click(self, tab):
+        if self.peek and time.time() - self.peek_t0 < PEEK_CLICK_GUARD_S:
+            return
+        self.open_clock(tab)
 
     # ---- dragging (chat header, pill): stays where you put it until the chat closes / the pill hides
     def _drag_start(self, kind):
@@ -1577,6 +1792,13 @@ class Hud:
 
     # ============================================================ chat open / close
     def open_chat(self):
+        if self.web_ok and self.mode != "chat":
+            if self.mode == "pill":
+                self.peek = self.expanded = False
+                self.hide_at, self.lingering = None, False
+                self._pill_hide()
+            self.web.show()
+            return
         if self.mode == "chat":
             self._focus_chat()
             return
@@ -1617,6 +1839,8 @@ class Hud:
 
     def close_chat(self):
         if self.mode != "chat":
+            if self.web_ok:
+                self.web.hide()
             return
         self._close_menu()
         self.chat_open = False
@@ -1687,9 +1911,21 @@ class Hud:
     # ============================================================ queue handling
     def _handle(self, msg):
         kind = msg[0]
+        web = self.web if self.web_ok else None
         if kind == "show":
             state, title, detail, hide_after, k = msg[1:]
             self.status = (state, title, detail, k)
+            if web:
+                web.send({"t": "status", "state": state, "title": title, "detail": detail, "kind": k})
+            if self.clock is not None and self.clock.ringing() and self.mode != "chat":
+                if state in self.STATUS_PULSING:          # listening / working: the pill shows that, then the card
+                    self.ring_shown, self.ring_sig = False, None
+                    self.peek = False
+                    self._pill_config(state, title, detail)
+                    self._pill_show()
+                return                                 # anything else: the ring card stays
+                if web.focused() and self.mode != "chat":
+                    return                             # you're looking at the chat: no pill on top of it
             if self.mode == "chat":
                 self._chat_status(state, title, detail, k)
                 return
@@ -1700,8 +1936,12 @@ class Hud:
             self.hide_at = time.time() + hide_after if hide_after else None
         elif kind == "hide":
             self.status = None
+            if web:
+                web.send({"t": "status", "state": "done", "title": "", "detail": "", "kind": None})
             if self.mode == "chat":
                 self._chat_status("done", "", "", None)
+            elif self.clock is not None and self.clock.ringing():
+                self.clock_t = 0.0                     # still ringing: back to the ring card, not away
             elif self.mode == "pill" and not self.peek:
                 self._pill_hide()
         elif kind == "hide_after":
@@ -1715,20 +1955,55 @@ class Hud:
             if self.status and self.status[0] not in self.PULSING:
                 self.status = None
         elif kind == "add":
+            if web:
+                web.send({"t": "add", "msg": msg[1]})
+            self._add_msg(msg[1])
+        elif kind == "add_local":
             self._add_msg(msg[1])
         elif kind == "reset":
+            if web:
+                cur = getattr(self.chatlog, "path", None)
+                web.send({"t": "reset", "manual": bool(msg[1]), "current": cur.name if cur else None})
             self._reset(msg[1])
+        elif kind in ("event", "usage", "theme", "pick", "labels"):
+            if web:
+                key = {"event": "ev", "usage": "usage", "theme": "theme", "pick": "pick", "labels": "labels"}[kind]
+                web.send({"t": kind, key: msg[1]})
+        elif kind == "net":
+            if web:
+                web.send({"t": "net", "ok": msg[1], "queued": msg[2]})
+            self.net_ok, self.net_queued = msg[1], msg[2]
+            if self.peek and self.mode != "chat":
+                self.detail.config(text=self._peek_sub())
+        elif kind == "load":
+            if web:
+                web.send({"t": "load", "msgs": msg[1], "current": msg[2]})
+            self.prev_loaded = None
+            self.msgs = list(msg[1])
+            self._render_all()
+        elif kind == "web_visible":
+            if self.mode != "chat":
+                self.chat_open = bool(msg[1])
         elif kind == "speaking":
+            if web:
+                web.send({"t": "speaking", "on": msg[1]})
             self.speaking_now = msg[1]
             if self.mode == "chat":
                 self._header_status()
         elif kind == "mic":
+            if web:
+                web.send({"t": "mic", "reason": msg[1]})
             self.mic_reason = msg[1]
             if self.mode == "chat":
                 self._header_status(); self._comp_layout()
         elif kind == "toast":
+            if web and web.visible:
+                web.send({"t": "toast", "text": msg[1], "seconds": msg[2]})
+                return
             if self.mode == "chat":
                 self._toast(msg[1], msg[2])
+            elif self.ring_shown:
+                self.log(f"(toast while ringing) {msg[1]}")
             else:
                 self._pill_config("idle", "Hey Claude", msg[1])
                 self._pill_show()
@@ -1743,7 +2018,11 @@ class Hud:
             self._f20(msg[1])
         elif kind == "open_chat":
             self.open_chat()
+        elif kind == "open_clock":
+            self.open_clock(msg[1])
         elif kind == "quit":
+            if self.web is not None:
+                self.web.quit()
             self.root.quit()
             return "quit"
 
@@ -1760,6 +2039,11 @@ class Hud:
     def _f20(self, how):
         if how == "hold":
             self._act("mic")
+            return
+        if self.web_ok and self.mode != "chat":
+            if self.mode == "pill":
+                self._pill_hide()
+            self.web.toggle()
             return
         if self.mode != "chat":
             self.open_chat()
@@ -1807,6 +2091,8 @@ class Hud:
                     self._edge_logic(now)
                 elif self.mode == "pill":
                     self._pill_logic(now)
+            if not dragging:
+                self._clock_logic(now)
             if self.mode == "chat":
                 busy |= self._chat_logic(now)
             # Esc = ✕ while the pill is listening (the pill never has focus, so watch the key directly)
@@ -1841,6 +2127,8 @@ class Hud:
             self.edge_t0 = None
 
     def _pill_logic(self, now):
+        if self.ring_shown:
+            return                                     # the ring card stays until Dismiss / Snooze / "stop"
         g = self.geo
         inside = self._cursor_in(g, self.px(2))
         mon, _ = _primary()

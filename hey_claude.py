@@ -72,7 +72,10 @@ CLAUDE = Path.home() / ".local" / "bin" / "claude.exe"
 LOG_FILE = HERE / "hey-claude.log"
 DEBUG = "--debug" in sys.argv
 
-WHISPER_MODEL = "small.en"
+WHISPER_MODEL = "small.en"            # CPU model: on battery, with speech_device "cpu", or without a usable GPU
+GPU_WHISPER_MODEL = "large-v3-turbo"  # NVIDIA GPU model: ~4x faster than small.en on the CPU and far more accurate
+GPU_COMPUTE = "int8_float16"          # (test set: 1% word errors at ~0.25 s vs 9% at ~1.1 s for small.en)
+GPU_RETRY_S = 600                     # after the GPU fails to load, try again this much later
 VOICE = "af_heart"             # Kokoro voice: af_heart, af_bella, am_michael, am_puck, bf_emma, bm_george...
 VOICE_SPEED = 1.1
 VOICE_LEAD_S = 0.15            # silence before speech when the speaker is already awake (see Voice.warm)
@@ -107,9 +110,20 @@ SINGLE_PASS_S = 6.0
 FOLLOWUP_S = 9.0               # after a bare "Hey Claude", time to START the command (was 6: too short)
                                # (answer window after a question: settings' answer_window_seconds)
 FAST_WAKE_MODEL = "tiny.en"              # tiny, ~0.15 s per check: only used to SPOT "Hey Claude" quickly
-EARLY_WAKE_AT_S = (0.8, 1.0, 1.3, 1.7, 2.2)   # while you talk, check for "Hey Claude" at these points
-                                         # (no 0.6: most false spots came from heads that short)
-EARLY_WAKE_MIN_SNR_DB = 14.0             # early spot needs a voice this far above room noise (owner at the laptop: ~23-26 dB)
+EARLY_WAKE_AT_S = (0.75, 0.9, 1.05, 1.2, 1.35, 1.5, 1.7, 1.9, 2.15, 2.4)   # while you talk, check for "Hey
+                                         # Claude" this often, so the pill drops the moment it's said (the
+                                         # first ~0.55 s is pre-roll + the 150 ms that started the utterance)
+# How easily it wakes (settings' wake_sensitivity). min_level: quietest sound that can start an utterance;
+# early_snr: how far above the room noise a voice must be for the instant pill; judge_snr / judge_snr_bg:
+# the false-wake filter's "talking right at the laptop?" bar (quiet room / music or TV playing).
+# The owner at the laptop measures ~23-26 dB; across the room ~8-14 dB.
+WAKE_PROFILES = {
+    "normal": {"min_level": 0.010, "early_snr": 14.0, "judge_snr": 10.0, "judge_snr_bg": 5.0},
+    "high":   {"min_level": 0.007, "early_snr": 9.0,  "judge_snr": 7.0,  "judge_snr_bg": 4.0},
+    "max":    {"min_level": 0.005, "early_snr": 6.0,  "judge_snr": 5.0,  "judge_snr_bg": 3.0},
+}
+EARLY_FINISH_S = 0.4           # a complete instant command ("lock", "hibernate", "pause"): wait only this
+                               # long for more words, instead of settings' pause_allowed_seconds
 EARLY_WAKE_HEAD_S = 2.4                  # so the pill appears right away (only the first ~2.4 s is checked)
 BARGE_WINDOW_S = 2.5           # while it's talking: how much recent audio is checked for "Hey Claude"
 BARGE_EVERY_S = 1.2            #    and how often
@@ -121,14 +135,23 @@ SETTINGS_FILE = WORKSPACE / "settings.json"
 MODEL_NAMES = ("haiku", "sonnet", "opus")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_SETTINGS = {
-    "models": {"simple": "haiku", "normal": "sonnet", "complex": "opus"},
-    "effort": {"haiku": "low", "sonnet": "low", "opus": "medium"},
+    "models": {"quick": "sonnet", "simple": "haiku", "normal": "sonnet", "complex": "opus"},
+    "effort": {"quick": "low", "haiku": "low", "sonnet": "medium", "opus": "high"},
+    "fast_answers": True,          # plain questions go to a lean, fast session (first words in ~1-2 s)
+    "wake_sensitivity": "high",    # normal | high | max (higher hears you farther away / over music)
+    "early_finish": True,          # act right away on a complete instant command instead of waiting
+    "snooze_minutes": 5,           # alarms and timers (clock.py)
+    "snooze_enabled": True,
+    "ring_min_volume": 35,         # while an alarm / timer rings, the volume is at least this (0 = leave it)
+    "ring_quiet_after_minutes": 5, # a ringing alarm / timer goes quiet after this long (the ring card stays)
+    "pill_timer_chips": True,      # the dropped pill lists running timers / next alarms / the stopwatch
     "voice": "af_heart",
     "voice_speed": 1.1,
     "hud_seconds_after_reply": 10,
     "answer_window_seconds": 8,
     "pause_allowed_seconds": 1.4,
     "listen_after_reply_seconds": 3,
+    "listen_early_seconds": 1.0,   # start listening this long BEFORE the voice finishes (0 = only after it)
     "chat_hud": True,              # false = the old status pill only (no chat window); read at startup
     "voice_match": True,           # once set up ("learn my voice"): only wake for the owner's voice
     "voice_match_threshold": 0.4,  # 0.2-0.8: higher = stricter (lowered automatically for a varied voice)
@@ -136,6 +159,14 @@ DEFAULT_SETTINGS = {
     "heads_up_check_minutes": 60,  # how often TickTick / Calendar are checked (a Sonnet call each time)
     "heads_up_battery_percent": 20,
     "duck_while_listening": True,  # turn the laptop's audio down while it listens for a command
+    "speech_device": "auto",       # auto (GPU when plugged in, CPU on battery) | gpu | cpu
+    "speech_words": [],            # extra names / words speech recognition should expect (people, places, apps)
+    "speech_fixes": {},            # whole-command corrections, e.g. {"log": "lock"} (added to the built-in ones)
+    "chat_window": "web",          # web (the Claude-app-style window) | classic (the built-in Tk chat); at startup
+    "chat_theme": "dark",          # dark | light | system (match Windows)
+    "chat_accent": "#d97757",      # accent color (send button, links, highlights)
+    "chat_font": "serif",          # serif (replies look like the Claude app's) | sans
+    "chat_font_size": 15,          # 11-22 (px)
 }
 CONV_DIR = WORKSPACE / "conversations"   # one .jsonl log per conversation (append-only, never deleted)
 SKILLS_DIR = WORKSPACE / "skills"        # script skills: instant commands the models can create (skills.py)
@@ -189,12 +220,33 @@ class Settings:
                 pass
         num("voice_speed", 0.7, 1.6); num("hud_seconds_after_reply", 3, 120)
         num("answer_window_seconds", 3, 30); num("pause_allowed_seconds", 0.8, 4.0)
-        num("listen_after_reply_seconds", 0, 10)
+        num("listen_after_reply_seconds", 0, 10); num("listen_early_seconds", 0, 3)
+        if str(raw.get("wake_sensitivity", "")).lower() in WAKE_PROFILES:
+            d["wake_sensitivity"] = str(raw["wake_sensitivity"]).lower()
+        num("snooze_minutes", 1, 60); num("ring_min_volume", 0, 100); num("ring_quiet_after_minutes", 1, 60)
+        for key in ("fast_answers", "early_finish", "snooze_enabled", "pill_timer_chips"):
+            if isinstance(raw.get(key), bool):
+                d[key] = raw[key]
         for key in ("chat_hud", "voice_match", "heads_up", "duck_while_listening"):
             if isinstance(raw.get(key), bool):
                 d[key] = raw[key]
         num("voice_match_threshold", 0.2, 0.8); num("heads_up_check_minutes", 15, 720)
         num("heads_up_battery_percent", 5, 50)
+        if str(raw.get("speech_device", "")).lower() in ("auto", "gpu", "cpu"):
+            d["speech_device"] = str(raw["speech_device"]).lower()
+        if isinstance(raw.get("speech_words"), list):
+            d["speech_words"] = [str(w).strip()[:40] for w in raw["speech_words"] if str(w).strip()][:60]
+        if isinstance(raw.get("speech_fixes"), dict):
+            d["speech_fixes"] = {str(k).strip().lower(): str(v).strip() for k, v in raw["speech_fixes"].items()
+                                 if str(k).strip() and str(v).strip()}
+        for key, ok in (("chat_window", ("web", "classic")), ("chat_theme", ("dark", "light", "system")),
+                        ("chat_font", ("serif", "sans"))):
+            if str(raw.get(key, "")).lower() in ok:
+                d[key] = str(raw[key]).lower()
+        if isinstance(raw.get("chat_accent"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", raw["chat_accent"].strip()):
+            d["chat_accent"] = raw["chat_accent"].strip().lower()
+        num("chat_font_size", 11, 22)
+        d["chat_font_size"] = int(round(d["chat_font_size"]))
         old, self.data = self.data, d
         if old != d:
             log(f"Settings loaded: {json.dumps(d)}")
@@ -217,7 +269,34 @@ def settings() -> Settings:
 def continue_s() -> float:
     return max(0.2, settings()["pause_allowed_seconds"] - END_SILENCE_S)
 
-HOTWORDS = "Hey Claude. Chrome, Spotify, Discord, TickTick, Calculator, Settings, Wi-Fi, hotspot, volume"
+
+def wake_profile() -> dict:
+    return WAKE_PROFILES.get(settings()["wake_sensitivity"], WAKE_PROFILES["high"])
+
+HOTWORDS = ("Hey Claude. Lock. Sleep. Hibernate. Pause. Resume. Snooze. Stop. Timer, alarm, stopwatch. "
+            "Chrome, Spotify, Discord, TickTick, Calculator, Settings, Wi-Fi, hotspot, volume, caps lock, num lock.")
+
+
+def speech_hotwords() -> str:
+    """The vocabulary Whisper is primed with: the built-in command words plus settings' speech_words
+    (names, places, playlists...). Priming cut word errors from 9% to 3% (CPU) and 3% to 1% (GPU)."""
+    extra = ", ".join(settings()["speech_words"])
+    return f"{HOTWORDS} {extra}." if extra else HOTWORDS
+
+
+# Whole commands that are really a one-word instant command, misheard (from real and test audio).
+SOLO_FIXES = {"log": "lock", "log in": "lock", "login": "lock", "logging": "lock", "clock": "lock",
+              "lok": "lock", "block": "lock", "pours": "pause", "paws": "pause", "slip": "sleep"}
+
+
+def fix_command(text: str) -> str:
+    """Context-aware correction: a whole command that is a known mishearing becomes what was meant."""
+    c = re.sub(r"[^\w\s']", "", text or "").strip().lower()
+    fixed = {**SOLO_FIXES, **settings()["speech_fixes"]}.get(c)
+    if fixed and fixed.lower() != c:
+        log(f"Heard {text.strip()!r}; taking it as {fixed!r}.")
+        return fixed
+    return text
 
 # small.en sometimes mishears a paused "Hey Claude." as "Tick Claude." / "8 Claude.": one short word + Claude,
 # at the very start. Only used to confirm a wake word the fast spotter already heard.
@@ -233,8 +312,59 @@ WAKE = re.compile(
 # ---- Claude sessions
 CLAUDE_TIMEOUT_S = 180
 MAX_TURNS = 20                 # fresh session after this many commands (keeps it fast)
-MODEL_LABEL = {"haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus"}
-TOOLS = "PowerShell,Bash,Read,Glob,Grep,Edit,Write"   # Edit/Write: for its memory files in the workspace
+MODEL_LABEL = {"haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus", "quick": "Fast"}   # see refresh_labels
+# Exact versions, so the chat says "Opus 5.5", not just "Opus". Learned from the model id Claude Code reports
+# (claude-opus-5-5 -> 5.5) and remembered in model-versions.json; these are only the first-run defaults.
+MODEL_VERSIONS_FILE = WORKSPACE / "model-versions.json"
+MODEL_VERSIONS = {"haiku": "5.5", "sonnet": "5.5", "opus": "5.5"}
+LABELS_REV = [0]                                       # bumped when a label changes (pushed to the chat window)
+MODEL_ID_RE = re.compile(r"claude-(haiku|sonnet|opus)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[.*\])?$", re.I)
+
+
+def refresh_labels():
+    for k in MODEL_NAMES:
+        MODEL_LABEL[k] = f"{k.title()} {MODEL_VERSIONS[k]}".strip()
+    try:
+        q = settings()["models"]["quick"]
+    except Exception:
+        q = "haiku"
+    MODEL_LABEL["quick"] = f"Fast · {MODEL_LABEL.get(q, q)}"
+    try:
+        import hud                                     # the chat HUD keeps its own copy for message labels
+        hud.MODEL_LABEL.update({k: MODEL_LABEL[k] for k in MODEL_NAMES})
+    except Exception:
+        pass
+    LABELS_REV[0] += 1
+
+
+def load_model_versions():
+    try:
+        saved = json.loads(MODEL_VERSIONS_FILE.read_text(encoding="utf-8"))
+        MODEL_VERSIONS.update({k: str(v) for k, v in saved.items() if k in MODEL_VERSIONS and v})
+    except Exception:
+        pass
+    refresh_labels()
+
+
+def learn_model(model_id):
+    """A model id from Claude Code's stream (e.g. "claude-opus-5-5"): remember its exact version."""
+    m = MODEL_ID_RE.match(str(model_id or "").strip())
+    if not m:
+        return
+    fam, ver = m.group(1).lower(), m.group(2) + (f".{m.group(3)}" if m.group(3) else "")
+    if MODEL_VERSIONS.get(fam) == ver:
+        return
+    log(f"Model version: {fam} is {ver} ({model_id}).")
+    MODEL_VERSIONS[fam] = ver
+    refresh_labels()
+    try:
+        tmp = MODEL_VERSIONS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(MODEL_VERSIONS, indent=2), encoding="utf-8")
+        os.replace(tmp, MODEL_VERSIONS_FILE)
+    except Exception as e:
+        log(f"Couldn't save model versions: {e!r}")
+TOOLS = "PowerShell,Bash,Read,Glob,Grep,Edit,Write,WebSearch,WebFetch"   # + Task (sub-agents) for Opus
+QUICK_TOOLS = "WebSearch,WebFetch"    # the fast-answer session: answers questions, never touches the computer
 # Connectors a voice command may use. Everything else on the account is blocked
 # (so a misheard command can never send an email or Slack message).
 # Email is done in the BROWSER (compose tab + pressing Send), never through the Gmail connector
@@ -247,14 +377,23 @@ BLOCKED_CONNECTORS = [
 
 # ---- approval lock: a hook that blocks sending unless the user just said a clear "yes"
 APPROVAL_TOKEN = WORKSPACE / ".approval"
-SEND_TOOLS_MATCHER = "PowerShell|Bash"   # the gate itself decides: only send-compose / Ctrl+Enter presses need a yes
+SEND_TOOLS_MATCHER = "PowerShell|Bash|Edit|Write"   # the gate itself decides what needs a yes (Send, installs,
+                                                    # trusting skills, editing Hey Claude's own code)
 _GATE_CMD = (str(HERE / ".venv" / "Scripts" / "python.exe").replace("\\", "/") + " -I "
              + str(HERE / "approval_gate.py").replace("\\", "/"))
 APPROVAL_HOOK_SETTINGS = json.dumps({"hooks": {"PreToolUse": [
     {"matcher": SEND_TOOLS_MATCHER, "hooks": [{"type": "command", "command": _GATE_CMD, "timeout": 20}]}]}})
-YES_RE = re.compile(r"^\W*(?:yes|yeah|yep|yup|sure|do it|send it|delete it|go ahead|go for it|confirm(?:ed)?|"
-                    r"please do|affirmative|that's right|correct)\b", re.I)
-NO_RE = re.compile(r"\b(?:no|nope|don't|do not|not|wait|stop|cancel|hold on|never ?mind)\b", re.I)
+YES_RE = re.compile(r"^\W*(?:yes|yeah|yah|ya|yep|yup|sure|ok(?:ay)?|proceed|do it|send it|delete it|go ahead|"
+                    r"go for it|confirm(?:ed)?|please do|affirmative|that's right|correct|sounds good)\b", re.I)
+NO_RE = re.compile(r"\b(?:no|nope|nah|don't|do not|not|wait|stop|cancel|hold on|never ?mind)\b", re.I)
+# A short reply to its question or reply ("yeah", "no", "sure", "go for it", "proceed"). Inside an answer /
+# follow-up window these always count: they skip the noise list ("yeah" / "okay" are also words Whisper
+# invents from noise) and voice match is lenient (one word is too short to score reliably).
+SHORT_REPLY_RE = re.compile(
+    r"^\W*(?:(?:yes|yeah|yah|ya|yep|yup|sure|ok(?:ay)?|no|nope|nah|proceed|correct|right|perfect|please|cancel|"
+    r"stop|wait|never ?mind|go for it|go ahead|do it|please do|that's right|sounds good|not now|hold on)"
+    r"[\s,.!?]*){1,3}(?:please|thanks|thank you)?[\s,.!?]*$", re.I)
+SHORT_REPLY_MIN_MATCH = 0.2   # voice match below this is still someone else, even for a one-word reply
 
 REFLECT_PROMPT = (
     "[Automatic wrap-up, not from the user. Nothing you say here is spoken.] "
@@ -307,6 +446,8 @@ SPEAK_REQ_RE = re.compile(
     r"read (?:it|this|that) (?:to|for) me|tell me verbally|use your voice|(?:with|in) your voice|"
     r"(?:voice|spoken) (?:reply|answer|response)|let me hear|i want to hear)\b", re.I)
 SPEAK_TAG_RE = re.compile(r"[ \t]*\[speak\][ \t]*", re.I)
+# [choices: A | B | C] in a reply: the chat window shows clickable answer cards; never spoken or on the pill.
+CHOICES_RE = re.compile(r"[ \t]*\[choices:[^\]]*\][ \t]*", re.I)
 # "undo that": reverse the last action (instant actions here, model actions via the model, approval rules as usual)
 UNDO_RE = re.compile(r"(?:undo|reverse|revert|take back|put (?:it|that|everything) back)(?: (?:that|this|it|the last "
                      r"(?:thing|action|one|change|command)|what you (?:just )?did|your last (?:action|change)))?", re.I)
@@ -325,6 +466,148 @@ ENROLL_PHRASES = [
 ]
 FORGET_VOICE_RE = re.compile(r"forget my voice|(?:delete|reset|clear|erase) (?:my )?voice ?(?:print|profile|match)", re.I)
 STOPPED = "\x00stopped"          # ClaudeSession.ask() result when the user pressed Stop
+OFFLINE = "\x00offline"          # ClaudeSession.ask() result when the internet went away mid-request
+
+_NET = {"t": 0.0, "ok": True}
+
+
+def online(max_age=3.0) -> bool:
+    """Can we reach Claude's servers right now? (a TCP connect, ~50 ms online, <=1.5 s offline; cached 3 s)"""
+    import socket
+    now = time.time()
+    if now - _NET["t"] < max_age:
+        return _NET["ok"]
+    try:
+        socket.create_connection(("api.anthropic.com", 443), timeout=1.5).close()
+        ok = True
+    except OSError:
+        ok = False
+    if ok != _NET["ok"]:
+        log("Internet is back." if ok else "No internet connection.")
+    _NET.update(t=time.time(), ok=ok)
+    return ok
+
+
+USAGE = {}                       # latest plan usage from Claude Code: five_hour / seven_day utilization (0-1)
+
+
+def note_usage(info: dict):
+    win = info.get("unifiedWindows") or {}
+    for k in ("five_hour", "seven_day"):
+        w = win.get(k) or {}
+        if isinstance(w.get("utilization"), (int, float)):
+            USAGE[k] = {"used": float(w["utilization"]), "resets": w.get("resetsAt")}
+    USAGE["t"] = time.time()
+
+
+def windows_light_theme() -> bool:
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 1
+    except OSError:
+        return False
+
+
+def chat_theme() -> dict:
+    """The chat window's look, from settings (chat_theme / chat_accent / chat_font / chat_font_size)."""
+    s = settings()
+    mode = s["chat_theme"]
+    dark = (not windows_light_theme()) if mode == "system" else mode == "dark"
+    return {"mode": mode, "dark": dark, "accent": s["chat_accent"], "font": s["chat_font"],
+            "font_size": int(s["chat_font_size"]), "bg": "#262624" if dark else "#faf9f5"}
+
+
+def usage_fractions() -> dict:
+    return {k: USAGE[k]["used"] for k in ("five_hour", "seven_day") if k in USAGE}
+
+
+def _emit(fn, ev):
+    if fn is not None:
+        try:
+            fn(ev)
+        except Exception as e:
+            log(f"Chat event failed: {e!r}")
+
+
+DRAFT_EVERY_S = 0.1           # live reply text: at most 10 updates a second to the chat window
+
+
+def trim_input(inp, limit=3000) -> dict:
+    if not isinstance(inp, dict):
+        return {}
+    out = {}
+    for k, v in inp.items():
+        if isinstance(v, str) and len(v) > limit:
+            v = v[:limit] + f"… ({len(v) - limit} more characters)"
+        out[k] = v
+    return out
+
+
+def tool_result_text(c, limit=3000) -> str:
+    if isinstance(c, list):
+        parts = []
+        for x in c:
+            if isinstance(x, dict) and x.get("type") == "text":
+                parts.append(x.get("text", ""))
+            elif isinstance(x, dict) and x.get("type") == "image":
+                parts.append("[image]")
+        c = "\n".join(p for p in parts if p)
+    c = str(c or "")
+    return c if len(c) <= limit else c[:limit] + f"\n… ({len(c) - limit} more characters)"
+
+
+def compact_steps(steps, limit=1500) -> list:
+    """Tool steps as saved with a reply (conversation log + chat): results and inputs shortened."""
+    out = []
+    for st in steps or []:
+        st = dict(st)
+        if isinstance(st.get("result"), str) and len(st["result"]) > limit:
+            st["result"] = st["result"][:limit] + "\n…"
+        if isinstance(st.get("input"), dict):
+            st["input"] = trim_input(st["input"], limit)
+        if isinstance(st.get("text"), str) and len(st["text"]) > 4 * limit:
+            st["text"] = st["text"][:4 * limit] + "…"
+        out.append(st)
+    return out
+
+
+def usage_text() -> str:
+    parts = [f"{label} {round(USAGE[k]['used'] * 100)}%" for k, label in (("five_hour", "5-hour"), ("seven_day", "weekly"))
+             if k in USAGE]
+    return ", ".join(parts)
+
+
+def set_clipboard(text: str) -> bool:
+    """Put text on the Windows clipboard (CF_UNICODETEXT)."""
+    k32, u32 = ctypes.WinDLL("kernel32"), ctypes.WinDLL("user32")
+    k32.GlobalAlloc.restype = k32.GlobalLock.restype = ctypes.c_void_p
+    k32.GlobalAlloc.argtypes, k32.GlobalLock.argtypes = [wt.UINT, ctypes.c_size_t], [ctypes.c_void_p]
+    k32.GlobalUnlock.argtypes, u32.SetClipboardData.argtypes = [ctypes.c_void_p], [wt.UINT, ctypes.c_void_p]
+    data = (text + "\0").encode("utf-16-le")
+    for _ in range(10):                                # another app may have it open for a moment
+        if u32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        return False
+    try:
+        u32.EmptyClipboard()
+        h = k32.GlobalAlloc(0x0002, len(data))         # GMEM_MOVEABLE
+        ptr = k32.GlobalLock(h)
+        ctypes.memmove(ptr, data, len(data))
+        k32.GlobalUnlock(h)
+        return bool(u32.SetClipboardData(13, h))       # CF_UNICODETEXT (the clipboard owns h now)
+    finally:
+        u32.CloseClipboard()
+
+
+RESTART_REQUEST = WORKSPACE / ".restart"   # written by a model after editing Hey Claude's code (with the
+                                           # backup folder inside): restart once the reply is done
+COPY_RE = re.compile(r"(?:copy|put|paste|save) (?:that|it|your (?:last )?(?:answer|reply|response)|the (?:answer|reply|"
+                     r"result)|what you (?:just )?said)(?: (?:to|on|in|into) (?:my |the )?clipboard)?|"
+                     r"copy (?:that|it) (?:for me|please)|(?:put|add) (?:that|it) (?:on|to) (?:my |the )?clipboard", re.I)
 
 # ---- model routing (first match wins; instant local actions are tried before this)
 OPUS_RE = re.compile(
@@ -352,6 +635,21 @@ HALLUCINATION_RE = re.compile(
     r"^(?:thank you|thanks for watching|thank you for watching|thanks|you|bye|bye-bye|okay|ok|so|uh|um|"
     r"hmm|mm|oh|ah|the|yeah|music|applause|silence|\.+|-+|\[.*\]|\(.*\)|♪.*)(?:[.!, ]+(?:thank you|you|bye))*[.!?, ]*$",
     re.I)
+SLEEP_RE = re.compile(r"(?:go to |put (?:the |my )?(?:computer|laptop|pc) to )?sleep(?: now)?|sleep (?:the |my )?(?:computer|"
+                      r"laptop|pc)", re.I)
+# Complete instant commands: act on them right away (no waiting for more words, no triage check).
+# Saved skills are checked too (skills.match); this covers the built-in local actions and clock phrases.
+INSTANT_RE = re.compile(
+    r"(?:open|launch|start|close|quit|exit|kill) [a-z0-9 .'+-]{2,30}|(?:maximi[sz]e|minimi[sz]e|restore)(?: (?:it|this|that|"
+    r"the window|this window|[a-z0-9 ]{2,20}))?|pause|play|resume|unpause|stop(?: the music)?|next(?: song| track)?|"
+    r"skip(?: (?:this|it|song|track))?|previous(?: song| track)?|go back|mute|unmute|"
+    r"(?:turn (?:the )?(?:volume|sound|it|music) (?:up|down)|volume (?:up|down)|turn (?:up|down) the (?:volume|sound|music))"
+    r"(?: a lot| a little)?|(?:set |turn |put |change |make |bring )?(?:the )?(?:volume|sound)(?: up| down)?(?: to| at)? "
+    r"[a-z0-9 -]{1,20}(?: ?%| percent)?|what'?s the (?:time|date)|what time is it(?: now)?|"
+    r"(?:set |start |make )?(?:a |an )?(?:[a-z0-9 -]{1,30} )?(?:timer|alarm)(?: for| at)? [a-z0-9: .-]{1,30}|"
+    r"(?:start|stop|reset|pause|resume) (?:the |my )?stopwatch|lap|pomodoro|(?:go to )?sleep(?: now)?|"
+    r"(?:show|open)(?: me)? (?:my |the )?(?:timers?|alarms?|stopwatch)|(?:cancel|stop|pause|resume) (?:the |my |all )?"
+    r"(?:[a-z ]{1,20} )?(?:timers?|alarms?)", re.I)
 # Short commands that look like instant actions skip the slower "was this meant for me?" check
 LOCAL_HINT_RE = re.compile(
     r"^(?:please |can you |could you )?(?:open|close|launch|start|quit|exit|maximi[sz]e|minimi[sz]e|restore|"
@@ -411,6 +709,19 @@ def is_echo(heard: str, spoken: str) -> bool:
         return True
     said = set(re.findall(r"[a-z0-9']+", (spoken or "").lower()))
     return len(words) >= 2 and sum(w in said for w in words) / len(words) >= 0.8
+
+
+def strip_echo(heard: str, spoken: str) -> str:
+    """Speech that started while it was still talking (early listening) can begin with the end of its own
+    reply. Drop that overlap (2+ words matching the reply's last words), keep what the user said."""
+    words = (heard or "").split()
+    norm = [re.sub(r"[^a-z0-9']", "", w.lower()) for w in words]
+    tail = [t for t in (re.sub(r"[^a-z0-9']", "", w.lower()) for w in (spoken or "").split()) if t][-16:]
+    for k in range(min(len(norm), len(tail)), 1, -1):
+        a, b = norm[:k], tail[-k:]
+        if sum(x != y for x, y in zip(a, b)) <= (1 if k >= 4 else 0):
+            return " ".join(words[k:]).strip(" ,.!?")
+    return (heard or "").strip()
 
 
 NO_WINDOW = 0x08000000
@@ -913,9 +1224,16 @@ class Overlay:
 
     def chat_add(self, msg): pass
     def chat_reset(self, manual=False): pass
+    def chat_load(self, msgs, current): pass
     def speaking(self, on): pass
     def mic_state(self, reason): pass
     def toast(self, text, seconds=2.4): pass
+    def chat_event(self, ev): pass
+    def usage(self, u): pass
+    def net(self, ok, queued=0): pass
+    def theme(self, t): pass
+    def pick(self, p): pass
+    def labels(self, d): pass
 
     def capture_hidden(self):
         return contextlib.nullcontext()
@@ -1143,9 +1461,12 @@ class Voice:
         if self._thread:
             self._thread.join(timeout=2)
 
+    ends_at = 0.0                  # when the current reply will finish playing (set on its last sentence)
+
     def speak(self, text: str):
         """Start speaking in the background; returns immediately."""
         self.stop()
+        self.ends_at = 0.0
         text = (text or "").strip()
         if not text:
             return
@@ -1207,8 +1528,13 @@ class Voice:
             lead = VOICE_LEAD_S if was_awake else VOICE_COLD_LEAD_S
             under += bool(out.write(self._pad(lead, sr)))
             item = first
+            n = 0
             while item is not None and not stop.is_set():
                 audio = item[0]
+                n += 1
+                if n == len(sentences):        # the last sentence: when will it be heard ending?
+                    lat = float(getattr(out, "latency", 0.0) or 0.0)
+                    self.ends_at = time.time() + len(audio) / sr + lat + VOICE_TAIL_S
                 for i in range(0, len(audio), block):
                     if stop.is_set():
                         break
@@ -1254,20 +1580,22 @@ class ClaudeSession:
     (stream-json), so there's no startup delay per command. It remembers its own
     conversation; `seen`/`fresh` track which shared-history entries it already knows."""
 
-    def __init__(self, model: str):
+    def __init__(self, model: str, effort: str = None):
         self.model, self.p, self.lines, self.turns = model, None, None, 0
         self.seen, self.fresh = 0, True
-        self.effort = settings()["effort"][model]
+        self.fixed_effort = effort                     # set: the chat's effort picker chose it (not settings)
+        self.effort = effort or settings()["effort"][model]
         self.wlock = threading.Lock()                  # stdin writes: ask() vs. follow-ups from the main loop
         self.working, self.injected = False, 0         # a request is running / follow-ups added to it
 
     def args(self):
         a = [str(CLAUDE), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
              "--model", self.model, "--effort", self.effort,
+             "--include-partial-messages",           # reply text as it's written (live in the chat)
              "--permission-mode", "auto",            # safety classifier approves/blocks each action
              "--permission-prompts", "none",         # nobody to ask: anything that would prompt is denied
              "--no-session-persistence",
-             "--tools", TOOLS]
+             "--tools", TOOLS + (",Task" if self.model == "opus" else "")]
         a += ["--settings", APPROVAL_HOOK_SETTINGS]   # pressing Send needs a fresh spoken "yes" (all models)
         if self.model == "haiku":
             a += ["--strict-mcp-config"]             # simple commands: no connectors, faster
@@ -1277,7 +1605,7 @@ class ClaudeSession:
 
     def start(self):
         self.stop()
-        self.effort = settings()["effort"][self.model]
+        self.effort = self.fixed_effort or settings()["effort"][self.model]
         self.p = subprocess.Popen(self.args(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, cwd=WORKSPACE, text=True, encoding="utf-8",
                                   errors="replace", bufsize=1, creationflags=NO_WINDOW)
@@ -1325,7 +1653,7 @@ class ClaudeSession:
         with self.wlock:
             self.working = False
 
-    def ask(self, text: str, progress=lambda d: None, stop=None) -> str:
+    def ask(self, text: str, progress=lambda d: None, stop=None, on_event=None) -> str:
         """stop: a threading.Event; when set (Stop in the chat), the request is abandoned and this
         session restarts fresh (it then gets the conversation so far as context). Returns STOPPED.
         Follow-ups added with inject() while this runs are part of the same request."""
@@ -1344,13 +1672,25 @@ class ClaudeSession:
                 self._send(text)
                 self.working, self.injected = True, 0
         except OSError:
-            self.start(); return self.ask(text, progress, stop)
+            self.start(); return self.ask(text, progress, stop, on_event)
         deadline = time.time() + CLAUDE_TIMEOUT_S
         replies, seen, settle_until = [], 0, 0.0
+        net_check, offline_since = time.time() + 4.0, None
+        draft, draft_sent, draft_dirty = "", 0.0, False    # the reply text so far (shown live in the chat)
         while True:
             if stop is not None and stop.is_set():
                 log("  stopped by the user"); self._finish(); self.start()
                 return STOPPED
+            if time.time() >= net_check:               # the internet dropped mid-request: don't sit there
+                net_check = time.time() + 3.0
+                if online():
+                    offline_since = None
+                elif offline_since is None:
+                    offline_since = time.time()
+                elif time.time() - offline_since >= 5.0:
+                    log("  offline: abandoning this request (it runs again when the internet is back)")
+                    self._finish(); self.start()
+                    return OFFLINE
             try:
                 line = self.lines.get(timeout=max(0.05, min(0.25, deadline - time.time())))
             except queue.Empty:
@@ -1373,10 +1713,50 @@ class ClaudeSession:
                 ev = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if ev.get("type") == "assistant":
-                for b in ev.get("message", {}).get("content", []):
+            if ev.get("type") == "stream_event":
+                if on_event is None:
+                    continue
+                e = ev.get("event") or {}
+                et = e.get("type")
+                if et == "message_start":
+                    # a new message: the previous one's text was narration before a tool call ("Let me
+                    # check...") -> keep it as a step, like the Claude app; start a fresh draft
+                    if draft.strip():
+                        _emit(on_event, {"k": "text", "text": draft.strip()[:4000]})
+                        _emit(on_event, {"k": "draft", "text": ""})
+                    draft, draft_dirty = "", False
+                elif et == "content_block_delta" and (e.get("delta") or {}).get("type") == "text_delta":
+                    draft += e["delta"].get("text", "")
+                    draft_dirty = True
+                if draft_dirty and (time.time() - draft_sent >= DRAFT_EVERY_S
+                                    or et in ("content_block_stop", "message_stop")):
+                    _emit(on_event, {"k": "draft", "text": draft})
+                    draft_sent, draft_dirty = time.time(), False
+                continue
+            if ev.get("type") == "rate_limit_event":
+                note_usage(ev.get("rate_limit_info") or {})
+            elif ev.get("type") == "system" and ev.get("model"):
+                learn_model(ev["model"])
+            elif ev.get("type") == "assistant":
+                learn_model((ev.get("message") or {}).get("model"))
+                blocks = ev.get("message", {}).get("content", [])
+                if draft.strip() and any(b.get("type") == "tool_use" for b in blocks):
+                    _emit(on_event, {"k": "text", "text": draft.strip()[:4000]})   # narration, before its tool
+                    _emit(on_event, {"k": "draft", "text": ""})
+                    draft, draft_dirty = "", False
+                for b in blocks:
                     if b.get("type") == "tool_use":
                         progress(describe_tool(b))
+                        _emit(on_event, {"k": "tool", "id": b.get("id"), "name": b.get("name", ""),
+                                         "summary": describe_tool(b), "input": trim_input(b.get("input"))})
+                    elif b.get("type") == "thinking" and (b.get("thinking") or "").strip():
+                        _emit(on_event, {"k": "think", "text": b["thinking"].strip()[:6000]})
+            elif ev.get("type") == "user" and on_event is not None:
+                content = (ev.get("message") or {}).get("content")
+                for b in content if isinstance(content, list) else []:
+                    if isinstance(b, dict) and b.get("type") == "tool_result":
+                        _emit(on_event, {"k": "result", "id": b.get("tool_use_id"),
+                                         "text": tool_result_text(b.get("content")), "error": bool(b.get("is_error"))})
             elif ev.get("type") == "result":
                 reply = (ev.get("result") or "").strip()
                 if ev.get("is_error"):
@@ -1402,6 +1782,7 @@ def parse_reply(reply: str):
          [silent]        a simple, self-evident action: don't speak, just flash "Done" on the pill
        -> (spoken text, pill text, keep, silent)"""
     reply = SPEAK_TAG_RE.sub(" ", reply)              # [speak] only matters for typed prompts (see execute)
+    reply = CHOICES_RE.sub(" ", reply)                # answer cards: chat window only
     silent = bool(re.search(r"\[silent\]", reply, re.I))
     reply = re.sub(r"\s*\[silent\]\s*", " ", reply, flags=re.I).strip()
     keep = bool(re.search(r"\[keep\]", reply, re.I))
@@ -1492,6 +1873,83 @@ class TriageSession(ClaudeSession):
 HEADSUP_DIR = HERE / "headsup"
 
 
+class QuickSession(ClaudeSession):
+    """The fast-answer session (settings' "quick" tier, Sonnet at low effort by default): a lean system
+    prompt instead of Claude Code's full one and the workspace CLAUDE.md, only web search / fetch, no
+    computer access. Plain questions get their first words back in ~1-2 s. Anything that needs the
+    computer, the screen, files, tasks, memory or deep work comes back as [escalate] and re-runs on the
+    normal session. Its own working folder (quick/) keeps CLAUDE.md files from being loaded."""
+
+    def __init__(self):
+        super().__init__("quick")
+
+    def args(self):
+        QUICK_DIR.mkdir(exist_ok=True)
+        return [str(CLAUDE), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                "--model", settings()["models"]["quick"], "--effort", self.effort, "--include-partial-messages",
+                "--tools", QUICK_TOOLS, "--strict-mcp-config", "--no-session-persistence",
+                "--permission-mode", "auto", "--permission-prompts", "none",
+                "--system-prompt", quick_prompt()]
+
+    def start(self):
+        self.stop()
+        self.effort = settings()["effort"]["quick"]
+        self.p = subprocess.Popen(self.args(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, cwd=QUICK_DIR, text=True, encoding="utf-8",
+                                  errors="replace", bufsize=1, creationflags=NO_WINDOW)
+        self.lines, self.turns, self.seen, self.fresh = queue.Queue(), 0, 0, True
+        threading.Thread(target=self._read, args=(self.p, self.lines), daemon=True).start()
+        log(f"Claude session started (quick: {settings()['models']['quick']}, {self.effort}).")
+        return self
+
+
+QUICK_DIR = HERE / "quick"
+QUICK_PROMPT = """You are the fast-answer mode of Hey Claude, a voice assistant on the user's Windows laptop.
+You are Claude. You get plain questions and conversation; another, slower session of you does anything on the
+computer. Be genuinely smart and correct: think it through, but answer fast.
+
+How to answer:
+- Spoken replies are read aloud and shown on a small pill: lead with the answer, plain natural words, no
+  markdown, lists, code or emoji. Usually 1-3 sentences; more only when the question really needs it.
+- If the message starts with "(Typed in the chat window" it is shown as text: you may be longer and use simple
+  formatting.
+- Use WebSearch (and WebFetch) for anything current or that you aren't sure of: news, sports, prices, weather,
+  hours, releases, people, recent facts. Never say you can't look something up, and never tell the user to check
+  for themselves.
+- Put [keep] anywhere in a reply worth reading back (numbers, conversions, names, addresses, spellings, steps).
+- If the user wants to HEAR a typed answer, add [speak].
+- Reply with exactly [escalate] and nothing else when the request needs ANY of: doing something on the
+  computer (apps, files, settings, volume, music, clipboard, typing), seeing the screen ("this", "here"),
+  tasks, calendar, email, the user's memory files or settings, timers/alarms, creating skills, or long work
+  (research reports, essays, coding, multi-step plans). Another session handles it right away.
+- If it is clearly background talk not meant for you, reply exactly [ignore].
+- Questions about yourself (how Hey Claude works, your settings or abilities): [escalate].
+"""
+
+
+def quick_prompt() -> str:
+    """The fast session's system prompt, plus the user's own notes (name, location, preferences) so its
+    answers fit them. Rebuilt whenever the session (re)starts."""
+    extra = []
+    for name, path in (("Standing instructions from the user", WORKSPACE / "instructions.md"),
+                       ("Things the user asked you to remember", WORKSPACE / "memory" / "permanent.md"),
+                       ("Your own notes about the user and their requests", WORKSPACE / "memory" / "learned.md")):
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if text:
+            extra.append(f"## {name}\n{text[:12000]}")
+    return QUICK_PROMPT + ("\n\n" + "\n\n".join(extra) if extra else "")
+
+
+def make_session(key: str):
+    if "@" in key:                                     # "opus@max": a model at an effort picked in the chat
+        m, e = key.split("@", 1)
+        return ClaudeSession(m, effort=e)
+    return QuickSession() if key == "quick" else ClaudeSession(key)
+
+
 class HeadsUpSession(ClaudeSession):
     """Read-only Sonnet session for heads-ups: no built-in tools, only the TickTick / Calendar
     connectors (the blocked ones stay blocked), its own folder, a JSON-only system prompt."""
@@ -1572,7 +2030,7 @@ ESCALATE_MORE_RE = re.compile(
     r"(?:it |this |that |you )?(?:over )?to (?:sonnet|opus|a (?:bigger|stronger|different|more capable) model)\b"
     r"|\b(?:sonnet|opus) (?:can|could|would|will)\b|\b(?:isn't|is not|aren't|are not|not) available (?:to|on|in|for) "
     r"(?:me|this|haiku)\b|\bno access to\b|\bdon't have (?:access|the tools|that tool|a way)\b", re.I)
-NEXT_MODEL = {"haiku": "sonnet", "sonnet": "opus"}
+NEXT_MODEL = {"quick": "sonnet", "haiku": "sonnet", "sonnet": "opus"}
 
 
 def escalation_reason(reply: str, model: str):
@@ -1581,13 +2039,28 @@ def escalation_reason(reply: str, model: str):
         return None
     if ESCALATE_RE.search(reply):
         return "it replied [escalate]"
-    if model == "haiku" and (CANT_RE.search(reply) or ESCALATE_MORE_RE.search(reply)):
+    if model in ("haiku", "quick") and (CANT_RE.search(reply) or ESCALATE_MORE_RE.search(reply)):
         return "it said it can't"
     if re.search(r"\bask (?:me |it )?again\b|\b(?:go|goes|route[sd]?|send|switch\w*)\s+(?:it |this )?to (?:opus|a "
                  r"(?:bigger|stronger|more capable) model)\b|\bfrom this model\b", reply, re.I):
         return "it asked to be re-run"
     return None
 OVERRIDE_RE = re.compile(r"\b(?:use|using|with|ask|have|via)\s+(?:claude\s+)?(opus|sonnet|haiku)\b", re.I)
+# A plain question (-> the fast-answer session) ...
+QUESTION_RE = re.compile(
+    r"(?:what|what's|whats|what're|who|who's|whom|whose|when|when's|where|where's|why|how|how's|which|is|isn't|are|"
+    r"aren't|was|were|do|does|did|can|could|should|would|will|has|have|tell me|explain|define|describe|"
+    r"give me (?:a |an |some |the )?(?:fact|example|idea|summary|definition|recipe|quote|joke)|name|list|"
+    r"convert|translate|spell|calculate|i wonder|i'?m curious|quick question)\b", re.I)
+# ... unless it's about this computer, its state, or something only the full session can do
+NOT_QUICK_RE = re.compile(
+    r"\b(?:my (?:laptop|computer|pc|screen|battery|volume|wi-?fi|internet|files?|folders?|desktop|downloads?|"
+    r"documents?|music|spotify|playlists?|apps?|windows?|tabs?|memory|settings?|timers?|alarms?|stopwatch|"
+    r"clipboard|skills?|voice|notes?)|you(?:r)? (?:settings?|skills?|memory|code|program|voice)|hey claude|"
+    r"(?:is|are) (?:playing|running|open|installed|charging)|what'?s playing|now playing|this song|current song|"
+    r"on (?:the |my )?screen|clipboard|"
+    r"settings?|skills?|install|configure|set up|setup|fix|debug|code|script|program|"
+    r"remember|forget|undo)\b", re.I)
 
 
 def route(command: str):
@@ -1601,6 +2074,9 @@ def route(command: str):
         model = settings()["models"]["normal" if visual else "simple"]
     elif OPUS_RE.search(command) or words > 30:
         model = settings()["models"]["complex"]
+    elif (settings()["fast_answers"] and not visual and words <= 25 and QUESTION_RE.match(normalize_cmd(command))
+          and not (CONNECTOR_RE.search(command) or AGENDA_RE.search(command) or NOT_QUICK_RE.search(command))):
+        model, visual = "quick", False                # a plain question: the fast-answer session
     elif (visual or SONNET_RE.search(command) or CONNECTOR_RE.search(command) or AGENDA_RE.search(command)
           or words > 14):
         model = settings()["models"]["normal"]
@@ -1681,7 +2157,10 @@ class LocalActions:
             return time.strftime("It's %I:%M %p.").replace(" 0", " ")
         if re.fullmatch(r"(what'?s|what is) (the date|today'?s date|today)|what day is (it|today)( today)?", c):
             return time.strftime("It's %A, %B %d.").replace(" 0", " ")
-        before = clock.load()                          # timers, alarms, stopwatch (clock.py / clock_ui.py)
+        if SLEEP_RE.fullmatch(c):                     # sleep right away (user choice: no question, like Hibernate)
+            threading.Timer(1.5, lambda: ctypes.WinDLL("powrprof").SetSuspendState(False, False, False)).start()
+            return "[silent] Going to sleep."
+        before = clock.load()                          # timers, alarms, stopwatch (clock.py / clock_engine.py)
         reply = clock.handle_voice(c)
         if reply is not None:
             after = clock.load()
@@ -1763,17 +2242,21 @@ class LocalActions:
 # ================================================================= listener
 
 class Listener:
-    def __init__(self, model, voice: Voice, overlay: Overlay, fast_model=None, chatlog=None):
+    def __init__(self, model, voice: Voice, overlay: Overlay, fast_model=None, chatlog=None, speech=None):
         from chatlog import ChatLog
         from skills import SkillBook
-        self.model, self.voice, self.ui = model, voice, overlay
-        self.fast_model = fast_model or model         # spots the wake word; `model` transcribes commands
+        self.voice, self.ui = voice, overlay
+        # Whisper models (Speech): GPU large-v3-turbo when plugged in, CPU small.en otherwise.
+        # speech.fast() spots the wake word; speech.main() transcribes commands.
+        self.speech = speech or Speech(model, fast_model)
         self.local = LocalActions()
         self.skills = SkillBook(SKILLS_DIR, SKILLS_VERIFIED, HERE / ".venv" / "Scripts" / "python.exe", log)
         self.skills.load()
-        self.sessions = {m: ClaudeSession(m) for m in ("haiku", "sonnet", "opus")}
-        for m in ("haiku", "sonnet"):                 # pre-start (no cost until used); opus starts on demand
+        self.sessions = {m: make_session(m) for m in ("quick", "haiku", "sonnet", "opus")}
+        for m in ("quick", "haiku", "sonnet"):        # pre-start (no cost until used); opus starts on demand
             self.sessions[m].start()
+        self.offline_queue: list = []                  # model requests waiting for the internet to come back
+        self.offline_check = 0.0
         # The conversation (until 15 quiet minutes): saved in workspace/conversations/, and picked up
         # again after a restart, so the context survives it.
         self.chatlog = chatlog or ChatLog(CONV_DIR, CONTEXT_WINDOW_S, log)
@@ -1795,6 +2278,9 @@ class Listener:
         except Exception as e:
             log(f"Voice match unavailable: {e!r}")
         self.chat_question = None                      # (model, question, time): a typed reply answers it
+        self.chat_pick = {"model": "auto", "effort": "auto"}   # the chat's model / effort picker (this conversation)
+        self.sent_usage = self.sent_net = None         # last usage / offline state sent to the chat window
+        self.sent_labels = LABELS_REV[0]               # model labels ("Opus 5.5") last sent to the chat window
         self.manual_listen = False                     # listening because of F20 / the mic button
         self.wake_on, self.demand_until, self.mic_reason = True, 0.0, "starting"
         self.reflect_lock = threading.Lock()
@@ -1805,6 +2291,7 @@ class Listener:
         self.pending, self.pending_deadline = None, 0.0  # a command still being collected (you may keep talking)
         self.utter_start = 0.0                           # when the current stretch of speech began
         self.speaking, self.spoken_reply, self.after_speech = False, "", None
+        self.early_listening, self.early_at, self.voice_done_at = False, 0.0, 0.0   # see maybe_listen_early
         self.barge_ring = collections.deque(maxlen=int(BARGE_WINDOW_S / FRAME_S))
         self.barge_next = 0.0
         self.settings_check = 0.0
@@ -1853,9 +2340,19 @@ class Listener:
             kind = action[0] if isinstance(action, tuple) else action
             try:
                 if kind == "send":
-                    self.run_typed(action[1])
+                    self.run_typed(action[1], action[2] if len(action) > 2 else None)
+                elif kind == "pick":
+                    self.set_chat_pick(action[1])
+                elif kind == "stop":
+                    if self.busy is not None:
+                        self.stop_event.set()
+                    self.hush()
+                elif kind == "set":
+                    self.set_setting(action[1], action[2])
                 elif kind == "new":
                     self.new_conversation()
+                elif kind == "continue":
+                    self.continue_conversation(action[1] if len(action) > 1 else "")
                 elif kind == "hush":
                     self.hush()
                 elif kind == "mic":
@@ -1877,10 +2374,14 @@ class Listener:
         with self.ui.capture_hidden():
             return ScreenGrab(fg=fg)
 
-    def run_typed(self, text):
+    def run_typed(self, text, opts=None):
         text = (text or "").strip()
         if not text:
             return
+        if isinstance(opts, dict) and opts.get("model") and opts.get("effort"):
+            pick = {"model": opts["model"], "effort": opts["effort"]}
+            if pick != self.chat_pick:
+                self.set_chat_pick(pick)
         if self.speaking:
             self.hush()
         is_answer, force = False, None
@@ -1898,13 +2399,61 @@ class Listener:
         self.execute(text, time.time(), shots=self.grab(fg=self.ui.prev_fg), force_model=force,
                      is_answer=is_answer, source="typed")
 
+    def set_chat_pick(self, p):
+        """The chat window's model / effort picker: Auto, or a choice that sticks for this conversation."""
+        p = p if isinstance(p, dict) else {}
+        m = str(p.get("model", "auto")).lower()
+        e = str(p.get("effort", "auto")).lower()
+        self.chat_pick = {"model": m if m in ("auto",) + MODEL_NAMES else "auto",
+                          "effort": e if e in ("auto",) + EFFORTS else "auto"}
+        log(f"Chat picker: model {self.chat_pick['model']}, effort {self.chat_pick['effort']}.")
+        self.ui.pick(self.chat_pick)
+
+    def session_for(self, model, typed=False):
+        """The session for `model`; a typed command with a picked effort gets a session at that effort."""
+        eff = self.chat_pick["effort"] if typed else "auto"
+        if eff == "auto" or model == "quick" or eff == settings()["effort"].get(model):
+            return self.sessions[model]
+        key = f"{model}@{eff}"
+        if key not in self.sessions or not self.sessions[key].alive():
+            self.sessions[key] = make_session(key).start()
+        return self.sessions[key]
+
+    def set_setting(self, key, value):
+        """A setting changed from the chat window's menu (appearance). Same file Claude edits by voice."""
+        if key not in ("chat_theme", "chat_font", "chat_font_size", "chat_accent"):
+            log(f"Chat window tried to change {key!r}: not allowed from there.")
+            return
+        try:
+            raw = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("settings.json is not an object")
+        except Exception as e:
+            log(f"Couldn't change {key}: settings.json unreadable ({e!r}); left it alone.")
+            return
+        raw[key] = value
+        tmp = SETTINGS_FILE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, SETTINGS_FILE)
+        log(f"Setting {key} = {value!r} (from the chat window).")
+        self.apply_settings()
+
+    def web_init(self) -> dict:
+        """Everything the chat window needs when it (re)connects."""
+        cur = self.chatlog.path
+        return {"msgs": self.chatlog.messages(), "theme": chat_theme(), "usage": usage_fractions(),
+                "net": _NET["ok"], "queued": len(self.offline_queue), "pick": self.chat_pick,
+                "mic": self.mic_reason, "speaking": bool(self.speaking), "status": None,
+                "current": cur.name if cur else None, "labels": dict(MODEL_LABEL),
+                "paths": {"conv": str(CONV_DIR), "settings": str(SETTINGS_FILE)}}
+
     def hush(self):
         """Stop talking now (Stop button / Stop speaking)."""
         if not self.speaking:
             return
         log("Stopped speaking (button).")
         self.voice.stop()
-        self.speaking, self.after_speech = False, None
+        self.speaking, self.after_speech, self.early_listening = False, None, False
         self.reset_vad(keep_noise=True)
         self.voice.cool()
         self.ui.speaking(False)
@@ -1949,6 +2498,30 @@ class Listener:
         self.pending = self.early_wake = None
         self.followup_until = self.answer_until = self.open_until = 0.0
         self.end_conversation("new conversation button", manual=True)
+
+    def continue_conversation(self, name):
+        """The chat's "Continue this chat": pick an older conversation back up. The current one ends as
+        usual (memory review), the old log becomes the current one again (new messages go on its end),
+        and every model gets its exchanges as context, as if it had never ended."""
+        path = next((f for f in self.chatlog.files() if f.name == name), None)
+        if path is None:
+            self.ui.toast("Couldn't find that conversation.")
+            return
+        if path == self.chatlog.path:
+            return
+        if self.busy is not None:
+            self.ui.toast("Finish or stop the current task first, then continue that chat.")
+            return
+        if self.speaking:
+            self.hush()
+        self.pending = self.early_wake = None
+        self.followup_until = self.answer_until = self.open_until = 0.0
+        self.end_conversation("continuing an older chat", manual=True, announce=False)
+        self.chatlog.resume(path)
+        self.history = self.history_from_log()
+        self.last_activity = time.time()
+        self.ui.chat_load(self.chatlog.messages(), path.name)
+        log(f"Continuing an older chat: {path.name} ({len(self.history)} exchanges as context).")
 
     def history_from_log(self):
         hist, user = [], None
@@ -2038,8 +2611,12 @@ class Listener:
     def apply_settings(self):
         """Re-read settings.json if it changed (Claude may edit it by voice). An effort change
         needs a fresh session for that model; model/tier changes simply apply to the next command."""
-        settings().reload()
+        if settings().reload():
+            refresh_labels()                           # the fast session's model may have changed
+            self.ui.theme(chat_theme())
         for m, s in list(self.sessions.items()):
+            if "@" in m:
+                continue                               # the chat's effort picker: its own fixed effort
             if self.busy is not None and self.busy.get("session") is s:
                 continue                               # never swap the session that's working right now
             if s.alive() and s.effort != settings()["effort"][m]:
@@ -2115,7 +2692,7 @@ class Listener:
             # the background (music, room) right before you speak sets the bar: with the VAD, a voice only
             # has to be 1.5x louder than it; without, any sound 3x louder counts
             bar = 3.0 if self.vad is None else (1.25 if p >= 0.8 else 1.5)   # a clear voice needs less
-            loud = rms > max(self.noise * bar, MIN_LEVEL)
+            loud = rms > max(self.noise * bar, wake_profile()["min_level"])
             if loud and voiced:
                 self.above += 1
                 if self.above >= START_FRAMES:
@@ -2145,9 +2722,9 @@ class Listener:
         return None
 
     def transcribe(self, audio):
-        segs, _ = self.model.transcribe(audio, language="en", beam_size=1, vad_filter=True,
-                                        condition_on_previous_text=False, without_timestamps=True,
-                                        hotwords=HOTWORDS)
+        segs, _ = self.speech.main().transcribe(audio, language="en", beam_size=1, vad_filter=True,
+                                                condition_on_previous_text=False, without_timestamps=True,
+                                                hotwords=speech_hotwords())
         segs = list(segs)
         # how sure the recognizer was (noise turns into low-confidence or repetitive "words")
         self.last_asr = {
@@ -2165,32 +2742,38 @@ class Listener:
         return voice[0] - 20 * math.log10(max(self.noise, 1e-5))
 
     # ---- false-wake filter: noise, gibberish, or talk that isn't aimed at it -> silently cancel
-    def judge(self, text, asr, snr, kind, owner=None):
+    def judge(self, text, asr, snr, kind, owner=None, simple=False):
         """-> (is_real_request, reason). kind: wake | followup | open | answer.
-        owner: True when voice match confirmed it's the owner (then distance doesn't matter)."""
+        owner: True when voice match confirmed it's the owner (then distance doesn't matter).
+        simple: it's a complete instant command or skill ("lock", "pause"): no slow triage check."""
         t = (text or "").strip(" ,.!?\"'")
         words = re.findall(r"[A-Za-z0-9']+", t)
         if not words:
             return False, "nothing said"
-        if HALLUCINATION_RE.match(t):
+        reply = kind in ("answer", "followup", "open") and bool(SHORT_REPLY_RE.match(t))
+        if HALLUCINATION_RE.match(t) and not reply:
             return False, f"noise transcribed as {t!r}"
         lp = float(np.mean([a["logprob"] for a in asr])) if asr else 0.0
         ns = max((a["nospeech"] for a in asr), default=0.0)
         cr = max((a["comp"] for a in asr), default=0.0)
-        if lp < -1.0 or (ns > 0.6 and lp < -0.6) or cr > 2.4:
+        if reply:                                      # one word: confidence is naturally lower, be lenient
+            if lp < -1.6 or (ns > 0.85 and lp < -1.0):
+                return False, f"gibberish short reply (confidence {lp:.2f}, no-speech {ns:.2f})"
+        elif lp < -1.0 or (ns > 0.6 and lp < -0.6) or cr > 2.4:
             return False, f"gibberish (confidence {lp:.2f}, no-speech {ns:.2f}, repetition {cr:.1f})"
-        if kind == "answer":
-            return True, ""                            # yes/no logic handles answers
+        if kind == "answer" or (reply and kind == "followup"):
+            return True, ""                            # yes/no logic handles answers; "Hey Claude… yes" is aimed at it
         snr_med = float(np.median(snr)) if snr else 30.0
         # "talking right at the laptop?" (roommates across the room are quieter). Your confirmed voice skips
         # it, and with music / TV raising the background the bar is lower (the VAD already heard a voice).
-        min_snr = 5.0 if (self.vad is not None and self.floor_at_start > MIN_LEVEL) else 10.0
+        wp = wake_profile()
+        min_snr = wp["judge_snr_bg"] if (self.vad is not None and self.floor_at_start > MIN_LEVEL) else wp["judge_snr"]
         if owner is not True and snr_med < min_snr:
             return False, f"no one talking directly to it (voice only {snr_med:.0f} dB above the room)"
         core = re.sub(r"^(?:and|also|then|now|ok(?:ay)?|oh|actually|wait)[ ,]+", "", t, flags=re.I)
         local_like = bool(LOCAL_HINT_RE.match(core))
         clear_and_close = lp >= -0.55 and snr_med >= 16.0
-        if local_like and clear_and_close:
+        if (local_like and clear_and_close) or (simple and kind != "open"):
             needs_triage = False                       # "and turn the volume down": obviously a command
         else:
             needs_triage = kind == "open" or len(words) >= 7 or not clear_and_close
@@ -2239,7 +2822,7 @@ class Listener:
         "take a lot of time" and never spots him. With it, tiny also 'hears' it in "hey close…",
         "hey Kyle"…, so this is only a SENSITIVE first pass: the caller gates on loudness and
         small.en must confirm before anything is acted on. at_start: match must begin the transcript."""
-        segs, _ = self.fast_model.transcribe(audio, language="en", beam_size=1, vad_filter=False,
+        segs, _ = self.speech.fast().transcribe(audio, language="en", beam_size=1, vad_filter=False,
                                              condition_on_previous_text=False, without_timestamps=True,
                                              hotwords="Hey Claude.")
         m = WAKE.search(" ".join(s.text.strip() for s in segs).strip())
@@ -2278,11 +2861,11 @@ class Listener:
         """Swap in a fresh session for `model`; the old one writes what it learned, then exits.
         mark=(conversation file, n): record that file as reviewed once the review succeeds."""
         old = self.sessions[model]
-        new = ClaudeSession(model)
-        if model != "opus" or old.alive():
+        new = make_session(model)
+        if model.split("@")[0] != "opus" or old.alive():
             new.start()
         self.sessions[model] = new
-        if old.turns > 0 and old.alive():
+        if old.turns > 0 and old.alive() and model != "quick":
             threading.Thread(target=self._reflect_and_stop, args=(old, why, mark), daemon=True).start()
         else:
             old.stop()
@@ -2299,7 +2882,7 @@ class Listener:
             finally:
                 old.stop()
 
-    def end_conversation(self, why, manual=False):
+    def end_conversation(self, why, manual=False, announce=True):
         """Close this conversation: every session that took part reviews it for learned memory
         (memories, preferences and settings carry over), and the next message starts a new log."""
         log(f"Conversation ended ({why}); starting fresh.")
@@ -2307,8 +2890,17 @@ class Listener:
         upto = len(self.chatlog.messages()) if conv else 0
         reviewing = False
         for m, s in list(self.sessions.items()):
+            if "@" in m:                               # a session the chat's effort picker made: just for that chat
+                self.sessions.pop(m, None)
+                if s.turns > 0 and s.alive():
+                    reviewing = True
+                    threading.Thread(target=self._reflect_and_stop, args=(s, why, (conv, upto) if conv else None),
+                                     daemon=True).start()
+                else:
+                    s.stop()
+                continue
             if s.turns > 0:
-                reviewing = True
+                reviewing = reviewing or m != "quick"    # the fast session has no file tools to review with
                 self.rotate(m, why, mark=(conv, upto) if conv else None)
         if conv and not reviewing:                     # e.g. everything happened before a restart
             threading.Thread(target=lambda: self._safe_catch_up(conv), daemon=True).start()
@@ -2316,7 +2908,9 @@ class Listener:
         self.history = []
         self.local.last_opened = None
         self.chat_question = None
-        self.ui.chat_reset(manual)
+        self.chat_pick = {"model": "auto", "effort": "auto"}
+        if announce:                                   # (continuing an older chat loads that one instead)
+            self.ui.chat_reset(manual)
 
     def _safe_catch_up(self, path):
         try:
@@ -2326,7 +2920,7 @@ class Listener:
 
     # ---- collecting a command (it keeps going as long as you keep talking)
     def begin_pending(self, text, t0, shots=None, force_model=None, is_answer=False, kind="wake"):
-        self.pending = {"text": text.strip(" ,"), "t0": t0, "shots": shots or [],
+        self.pending = {"text": fix_command(text.strip(" ,")), "t0": t0, "shots": shots or [],
                         "force_model": force_model, "is_answer": is_answer,
                         "voice": self.last_voice,      # your voice, to spot roommates joining in
                         "kind": "answer" if is_answer else kind,
@@ -2334,10 +2928,30 @@ class Listener:
                         "checked": self.manual_listen,  # F20 / mic button: you asked for it, no filter
                         "emb": self.last_emb, "score": self.last_score,   # voice match of the wake phrase
                         "owner": getattr(self, "last_owner", None)}
-        self.pending_deadline = time.time() + continue_s()
+        self.pending_deadline = time.time() + self.wait_for_more(self.pending)
         if not self.wake_at:
             self.wake_at = time.time()
         self.ui.show("listen", "Listening…", f"“{self.pending['text']}”")
+
+    def is_instant(self, text) -> bool:
+        """Is this a complete instant command or saved skill? (no side effects)"""
+        c = normalize_cmd(text)
+        if not c or len(c.split()) > 8:
+            return False
+        try:
+            if self.skills.match(c):
+                return True
+        except Exception:
+            pass
+        if clock.ringing() and (clock.RINGING_STOP_RE.fullmatch(c) or clock.RINGING_MORE_RE.fullmatch(c)):
+            return True
+        return bool(INSTANT_RE.fullmatch(c) or COPY_RE.fullmatch(c) or UNDO_RE.fullmatch(c))
+
+    def wait_for_more(self, p) -> float:
+        """How long to keep listening for more words after a pause. A complete simple command acts at once."""
+        simple = settings()["early_finish"] and not p.get("is_answer") and self.is_instant(p["text"])
+        p["simple"] = simple
+        return EARLY_FINISH_S if simple else continue_s()
 
     def run_pending(self):
         self.ducker.restore()                          # your volume back before anything runs
@@ -2348,7 +2962,8 @@ class Listener:
         if not text:
             self.ui.hide(); return
         if not p.get("checked"):                       # false-wake filter before doing anything
-            ok, reason = self.judge(text, p["asr"], p["snr"], p["kind"], owner=p.get("owner"))
+            ok, reason = self.judge(text, p["asr"], p["snr"], p["kind"], owner=p.get("owner"),
+                                    simple=p.get("simple", False))
             if not ok:
                 self.false_wake(reason, text)
                 return
@@ -2398,7 +3013,7 @@ class Listener:
             return
         self.stall_next = now + STALL_EVERY_S
         tail = np.concatenate(self.buf[-int(2.0 / FRAME_S):])
-        m = self.fast_model
+        m = self.speech.fast()
         segs, _ = m.transcribe(tail, language="en", beam_size=1, vad_filter=True,
                                condition_on_previous_text=False, without_timestamps=True)
         words = " ".join(s.text.strip() for s in segs).strip()
@@ -2420,7 +3035,7 @@ class Listener:
                 or self.pending or self.answer_until or self.followup_until or self.open_until):
             return
         loud_bg = self.vad is not None and self.floor_at_start > MIN_LEVEL   # music / TV in the background
-        min_snr = 6.0 if loud_bg else EARLY_WAKE_MIN_SNR_DB
+        min_snr = min(6.0, wake_profile()["early_snr"]) if loud_bg else wake_profile()["early_snr"]
         rolling = False
         if self.early_i >= len(EARLY_WAKE_AT_S):
             # A long stretch of sound (music with singing, TV) is still "going": "Hey Claude" said in the
@@ -2471,6 +3086,14 @@ class Listener:
         self.begin_pending(command, t0, shots=shots)
 
     # ---- voice match: is it the owner talking?
+    def short_reply_ok(self, text, score) -> bool:
+        """Voice match said 'not you', but this is a one-word reply ("yeah", "go for it"): too short for a
+        reliable voice score, so it counts unless the score is very low (clearly someone else)."""
+        ok = bool(text) and score >= SHORT_REPLY_MIN_MATCH and bool(SHORT_REPLY_RE.match(text.strip()))
+        if ok:
+            log(f"Short reply {text.strip()!r} kept despite a low voice match ({score:.2f}).")
+        return ok
+
     def owner_check(self, audio):
         """-> (True = the owner, False = someone else, None = can't tell / not set up / off, score)."""
         v = self.voiceid
@@ -2580,21 +3203,27 @@ class Listener:
                     return
                 more = self.transcribe(audio).strip()
                 if more:
-                    self.pending["text"] += " " + more
+                    self.pending["text"] = fix_command((self.pending["text"] + " " + more).strip())
                     self.pending["asr"].append(self.last_asr)
                     self.pending["snr"].append(self.speech_snr(voice))
                     self.ui.show("listen", "Listening…", f"“{self.pending['text']}”")
-                self.pending_deadline = time.time() + continue_s()
+                self.pending_deadline = time.time() + self.wait_for_more(self.pending)
                 return
             self.run_pending()                         # that command was finished; this is new speech
 
         # 2) your answer to its question (no wake word needed). Counts if you STARTED in time.
         if self.answer_until and start <= self.answer_until:
-            owner, sc = self.owner_check(audio)
-            if owner is False:                         # someone else: keep waiting for your answer
-                log(f"Answer window: not your voice ({sc:.2f}); ignored.")
+            vaudio = self.after_voice(audio, start)
+            owner, sc = self.owner_check(vaudio) if vaudio is not None else (None, 0.0)
+            text = self.transcribe(audio) if not (owner is False and sc < SHORT_REPLY_MIN_MATCH) else ""
+            if text and self.overlapped(start):
+                text = strip_echo(text, self.spoken_reply)
+                if not text.strip(" ,.!?"):            # only heard the end of its own question
+                    log("Answer window: ignored its own voice; still listening.")
+                    return
+            if owner is False and not self.short_reply_ok(text, sc):   # someone else: keep waiting
+                log(f"Answer window: not your voice ({sc:.2f}); ignored {text[:40]!r}.")
                 return
-            text = self.transcribe(audio)
             if is_echo(text, self.spoken_reply):       # its own voice: keep waiting for the real answer
                 log(f"Answer window: ignored echo {text!r}")
                 return
@@ -2610,13 +3239,19 @@ class Listener:
 
         # 2b) you started talking within a few seconds of its reply: a command, no wake word needed
         if self.open_until and start <= self.open_until:
-            owner, sc = self.owner_check(audio)
-            if owner is False:
-                log(f"Open-mic: not your voice ({sc:.2f}); ignored.")
+            vaudio = self.after_voice(audio, start)
+            owner, sc = self.owner_check(vaudio) if vaudio is not None else (None, 0.0)
+            text = self.transcribe(audio) if not (owner is False and sc < SHORT_REPLY_MIN_MATCH) else ""
+            if self.overlapped(start):
+                text = strip_echo(text, self.spoken_reply)
+                if not text.strip(" ,.!?") or is_echo(text, self.spoken_reply):
+                    log(f"Open-mic: ignored its own voice ({text!r}); still listening.")
+                    return
+            if owner is False and not self.short_reply_ok(text, sc):
+                log(f"Open-mic: not your voice ({sc:.2f}); ignored {text[:40]!r}.")
                 self.close_open_window()
                 return
             self.open_until = 0.0
-            text = self.transcribe(audio)
             m = WAKE.search(text)
             if m and m.start() < 3:                    # they said "Hey Claude" anyway
                 text = text[m.end():]
@@ -2633,11 +3268,12 @@ class Listener:
         if self.followup_until and start <= self.followup_until:
             if not self.manual_listen:
                 owner, sc = self.owner_check(audio)
-                if owner is False:                     # not you: keep waiting for your command
-                    log(f"After the wake word: not your voice ({sc:.2f}); ignored.")
+                text = self.transcribe(audio) if not (owner is False and sc < SHORT_REPLY_MIN_MATCH) else ""
+                if owner is False and not self.short_reply_ok(text, sc):   # not you: keep waiting
+                    log(f"After the wake word: not your voice ({sc:.2f}); ignored {text[:40]!r}.")
                     return
             self.followup_until = 0.0
-            text = self.transcribe(audio)
+            text = text if not self.manual_listen and text else self.transcribe(audio)
             if text.strip(" ,.!?"):
                 self.begin_pending(text, t0, shots=self.pending_shots, kind="followup")
             else:
@@ -2703,7 +3339,7 @@ class Listener:
             return
         log(f"Interrupted by wake word: {text!r}")
         self.voice.stop()
-        self.speaking, self.after_speech = False, None
+        self.speaking, self.after_speech, self.early_listening = False, None, False
         self.ui.speaking(False)
         self.barge_ring.clear()
         self.last_voice = None                         # mixed with its own voice: no reliable fingerprint
@@ -2805,12 +3441,91 @@ class Listener:
         log(f"UNDO ({kind}): {u['command']} -> {reply}")
         return reply, ""
 
+    # ---- no internet: tell the user right away, run the request when it's back
+    def queue_offline(self, ctx, command, t0, shots, force_model, is_answer, source, dropped=False):
+        self.offline_queue.append({"command": command, "t0": t0, "shots": shots, "force_model": force_model,
+                                   "is_answer": is_answer, "source": source})
+        log(f"OFFLINE: queued {command!r} until the internet is back.")
+        msg = ("The internet dropped, so I paused that. I'll finish it as soon as you're back online."
+               if dropped else "You're offline. I'll do that as soon as the internet is back.")
+        self.offline_check = time.time() + 3.0
+        self.finish_reply(dict(ctx, handler="local", session=None, model=None, skill_name=None, undo=None,
+                               followups=[]), msg)
+
+    def retry_offline(self):
+        items, self.offline_queue = self.offline_queue, []
+        log(f"Back online: running {len(items)} queued request(s).")
+        self.note("Back online.")
+        for it in items:
+            if self.busy is not None:
+                self.deferred.append((it["command"], time.time(), it["shots"], it["source"]))
+                continue
+            self.execute(it["command"], time.time(), shots=it["shots"], force_model=it["force_model"],
+                         is_answer=it["is_answer"], source=it["source"], replay=True)
+
+    # ---- what the models should know about right now
+    def state_note(self) -> str:
+        """One line of current state for the model: what's on screen in Hey Claude itself, timers and alarms,
+        power, usage. Lets "turn that off" / "add 5 minutes" / "is it still running" resolve against it."""
+        bits = [time.strftime("%a %b %d, %I:%M %p").replace(" 0", " ")]
+        try:
+            ac, pct, _, has = power_info()
+            if has:
+                bits.append(("plugged in" if ac else "on battery") + (f", battery {pct}%" if pct is not None else ""))
+        except Exception:
+            pass
+        try:
+            st = clock.load()
+            if st["timers"] or [a for a in st["alarms"] if a["enabled"]] or st["stopwatch"].get("start") \
+                    or st["stopwatch"].get("acc"):
+                bits.append("clock: " + clock.describe(st).rstrip("."))
+            ring = clock.ringing(st)
+            if ring:
+                bits.append("RINGING NOW: " + ", ".join(k for k, _ in ring))
+        except Exception:
+            pass
+        try:
+            web = getattr(self.ui, "web", None)
+            view = getattr(self.ui, "clock_view", None)
+            if view and web is not None and web.ok and web.visible:
+                bits.append(f"the timers panel is open in the chat window on the {view} tab")
+            if getattr(self.ui, "ring_shown", False):
+                bits.append("the ring card (Dismiss / Snooze) is showing on the pill")
+        except Exception:
+            pass
+        bits.append("chat window open" if getattr(self.ui, "chat_open", False) else "chat window closed")
+        if self.offline_queue:
+            bits.append(f"{len(self.offline_queue)} request(s) waiting for the internet")
+        if usage_text():
+            bits.append("plan usage " + usage_text())
+        bits.append("speech recognition: " + self.speech.describe())
+        if self.chat_pick != {"model": "auto", "effort": "auto"}:
+            bits.append(f"model picked in the chat window for this conversation: {self.chat_pick['model']}, "
+                        f"effort {self.chat_pick['effort']}")
+        return "(Right now: " + "; ".join(bits) + ".)\n\n"
+
+    # ---- after Hey Claude's own code was edited (with the user's yes): restart, with rollback
+    def check_restart_request(self):
+        if not RESTART_REQUEST.exists() or self.busy is not None or self.speaking:
+            return
+        try:
+            backup = RESTART_REQUEST.read_text(encoding="utf-8").strip()
+        except OSError:
+            backup = ""
+        RESTART_REQUEST.unlink(missing_ok=True)
+        bdir = Path(backup) if backup else None
+        if bdir is not None and not (bdir.is_dir() and HERE / "backups" in bdir.resolve().parents):
+            log(f"Restart request: backup folder {backup!r} isn't inside backups\\; restarting without rollback.")
+            bdir = None
+        log(f"Restarting after a self-edit (rollback backup: {bdir}).")
+        end_program(self.ui, "restart", self, backup=bdir)
+
     def note(self, text):
         """A small grey line in the chat (and its log), e.g. 'Stopped.'"""
         self.chatlog.append("note", text)
         self.ui.chat_add({"role": "note", "text": text, "t": time.time()})
 
-    def execute(self, command, t0, shots=None, force_model=None, is_answer=False, source="voice"):
+    def execute(self, command, t0, shots=None, force_model=None, is_answer=False, source="voice", replay=False):
         """Run one command (spoken or typed). Instant actions and skills run right here; a model's work
         runs on a worker thread (_work -> finish_reply via the main loop), so the mic and the chat keep
         working meanwhile. If a model is already working, the command joins that task (follow_up)."""
@@ -2822,9 +3537,10 @@ class Listener:
         self.stop_event.clear()
         self.chat_question = None
         # the chat window already shows what you typed; spoken commands are added here
-        self.chatlog.append("user", command, source=source, answer=is_answer or None)
-        if not typed:
-            self.ui.chat_add({"role": "user", "text": command, "source": "voice", "t": time.time()})
+        if not replay:                                 # (a request re-run after the internet came back: already there)
+            self.chatlog.append("user", command, source=source, answer=is_answer or None)
+            if not typed:
+                self.ui.chat_add({"role": "user", "text": command, "source": "voice", "t": time.time()})
         # Approval lock: only a clear "yes" (spoken, or typed in the chat) to its question unlocks ONE
         # send (see approval_gate.py).
         try:
@@ -2858,6 +3574,14 @@ class Listener:
                 log(f"Clock: {e!r}")
             if reply is not None:
                 force_model = "local"
+        if force_model is None and reply is None and COPY_RE.fullmatch(c):
+            last = next((h["reply"] for h in reversed(self.history) if h.get("reply")), "")
+            text = chat_text(last) if last else ""
+            if text and set_clipboard(text):
+                reply = "[silent] Copied to your clipboard."
+            else:
+                reply = "There's nothing to copy yet." if not text else "I couldn't reach the clipboard."
+            force_model = "local"
         if force_model is None:
             if UNDO_RE.fullmatch(c):
                 reply, skill_note = self.undo_last(ctx)
@@ -2884,10 +3608,15 @@ class Listener:
             self.finish_reply(ctx, reply)
             return
         model, visual = (force_model, False) if force_model else route(command)
-        if skill_note and model == "haiku":           # running / fixing a skill or an undo: not for Haiku
+        if typed and not force_model and self.chat_pick["model"] != "auto":
+            model = self.chat_pick["model"]           # picked in the chat window: sticks for this conversation
+        if skill_note and model in ("haiku", "quick"):  # running / fixing a skill or an undo: not for Haiku
             model = "sonnet"
+        if not online(max_age=1.0):                    # no internet: say so now, do it when it's back
+            self.queue_offline(ctx, command, t0, shots, force_model, is_answer, source)
+            return
         label = MODEL_LABEL[model]
-        session = self.sessions[model]
+        session = self.session_for(model, typed)
         self.ui.show("think", f"Thinking · {label}", f"“{command}”")
         if not typed or SPEAK_REQ_RE.search(command):
             self.voice.warm(180)                       # speaker stays awake while Claude works
@@ -2902,7 +3631,7 @@ class Listener:
             body += ("\n\n(Screen context: screenshots of all the user's screens, taken when they spoke:\n"
                      f"{listing}\nRead the relevant ones first if the command refers to something on screen; "
                      "start with the one that has the window the user was using.)")
-        prompt = self.context_preface(session) + body
+        prompt = self.context_preface(session) + self.state_note() + body
         log(f"COMMAND ({model}{', answer' if is_answer else ''}"
             f"{f', +{len(shots)} screens' if visual and shots else ''}): {command}")
         allow_foreground()
@@ -2913,13 +3642,24 @@ class Listener:
     def _work(self, ctx, prompt):
         """Worker thread: the model call. The result goes back to the main loop (collect_results)."""
         progress = lambda d: self.ui.show("act", f"Working · {ctx['label']}", d)
+        steps = ctx.setdefault("steps", [])
+
+        def on_event(ev):
+            if ev.get("k") == "result":
+                for st in reversed(steps):
+                    if st.get("id") == ev.get("id"):
+                        st["result"], st["error"] = ev.get("text", ""), ev.get("error", False)
+                        break
+            elif ev.get("k") != "draft":               # the live text isn't a step (the reply replaces it)
+                steps.append(dict(ev))
+            self.ui.chat_event(ev)
         try:
-            reply = ctx["session"].ask(prompt, progress, stop=self.stop_event)
+            reply = ctx["session"].ask(prompt, progress, stop=self.stop_event, on_event=on_event)
             log(f"  REPLY ({time.time() - ctx['t0']:.1f}s): {reply}")
             # Escalation: a model that can't do it (an [escalate] marker, or "I can't see that from this model,
             # ask again...") never gets its reply shown or spoken; the SAME command re-runs one model up.
             why = escalation_reason(reply, ctx["model"])
-            while why and not self.stop_event.is_set():
+            while why and not self.stop_event.is_set() and reply != OFFLINE:
                 old, nxt = ctx["session"], NEXT_MODEL[ctx["model"]]
                 old.seen, old.fresh = len(self.history), False
                 s2 = self.sessions[nxt]
@@ -2930,10 +3670,11 @@ class Listener:
                 if ctx["followups"]:
                     body += "\n\n(The user also added, while it was being worked on: " + \
                             "; ".join(f"“{f}”" for f in ctx["followups"]) + ")"
-                reply = s2.ask(self.context_preface(s2) + body, progress, stop=self.stop_event)
+                reply = s2.ask(self.context_preface(s2) + self.state_note() + body, progress, stop=self.stop_event,
+                               on_event=on_event)
                 log(f"  REPLY ({time.time() - ctx['t0']:.1f}s, {ctx['label']}): {reply}")
                 why = escalation_reason(reply, ctx["model"])
-            if reply != STOPPED and ESCALATE_RE.search(reply):   # even Opus couldn't: never "ask again"
+            if reply not in (STOPPED, OFFLINE) and ESCALATE_RE.search(reply):   # even Opus couldn't: never "ask again"
                 reply = ESCALATE_RE.sub("", reply).strip() or "Sorry, I couldn't do that one."
         except Exception as e:
             log(f"  Claude request failed: {e!r}")
@@ -2948,6 +3689,10 @@ class Listener:
             except queue.Empty:
                 break
             self.busy = None
+            if reply == OFFLINE:
+                self.queue_offline(ctx, ctx["command"], ctx["t0"], [], ctx.get("force_model"), ctx["is_answer"],
+                                   ctx["source"], dropped=True)
+                continue
             try:
                 self.finish_reply(ctx, reply)
             except Exception as e:
@@ -3082,9 +3827,12 @@ class Listener:
                              "reply": text})
         if session is not None:
             session.seen, session.fresh = len(self.history), False
-        self.chatlog.append("assistant", text, handler=handler, source=source, skill=skill_name)
+        steps = compact_steps(ctx.get("steps"))
+        label = MODEL_LABEL.get(handler) if handler in MODEL_LABEL else None
+        self.chatlog.append("assistant", text, handler=handler, source=source, skill=skill_name, steps=steps or None,
+                            label=label)
         self.ui.chat_add({"role": "assistant", "text": text, "handler": handler, "source": source,
-                          "skill": skill_name, "t": time.time()})
+                          "skill": skill_name, "steps": steps, "label": label, "t": time.time()})
 
         spoken, shown, keep, silent = parse_reply(reply)
         ok = not spoken.startswith(("Sorry", "Claude Code isn't"))
@@ -3136,9 +3884,21 @@ class Listener:
         """Called once the voice has finished on its own."""
         self.speaking = False
         self.ui.speaking(False)
-        self.reset_vad(keep_noise=True)                # throw away the tail of our own voice
+        early, self.early_listening, self.voice_done_at = self.early_listening, False, time.time()
+        if not early:
+            self.reset_vad(keep_noise=True)            # throw away the tail of our own voice
         kind, extra, shown = self.after_speech or ("done", False, "")
         self.after_speech = None
+        if early and kind != "typed":
+            # already listening since ~1 s before the end: keep the window going from now (unless it was
+            # already answered / closed, or the user is mid-sentence)
+            if self.pending is None and (self.answer_until or self.open_until):
+                if self.answer_until:
+                    self.answer_until = max(self.answer_until, time.time() + settings()["answer_window_seconds"])
+                if self.open_until:
+                    self.open_until = max(self.open_until, time.time() + settings()["listen_after_reply_seconds"])
+            self.last_activity = time.time()
+            return
         if kind == "typed":                            # a typed prompt's reply, read aloud on request:
             self.ui.linger(None if extra else settings()["hud_seconds_after_reply"])   # no open mic after
             self.last_activity = time.time()
@@ -3157,6 +3917,40 @@ class Listener:
             else:
                 self.close_open_window()
         self.last_activity = time.time()
+
+    def maybe_listen_early(self):
+        """~1 s (listen_early_seconds) before the voice finishes a reply that leaves the mic open (a question,
+        or the open-mic window), start listening already and show it, so the user can come in at the very end,
+        like in a real conversation. What's heard in that overlap has the voice's own tail stripped off."""
+        early = settings()["listen_early_seconds"]
+        ends = getattr(self.voice, "ends_at", 0.0)
+        if early <= 0 or not ends or not self.after_speech or time.time() < ends - early:
+            return
+        kind, extra, shown = self.after_speech
+        if kind not in ("ask", "done") or (kind == "done" and settings()["listen_after_reply_seconds"] <= 0):
+            return
+        self.early_listening, self.early_at = True, time.time()
+        self.reset_vad(keep_noise=True)
+        if kind == "ask":
+            self.answer_until, self.answer_model = ends + settings()["answer_window_seconds"], extra
+            self.ui.show("listen", "Listening for your answer…", shown, kind="answer")
+        else:
+            self.open_shown, self.open_keep = shown, extra
+            self.open_until = ends + settings()["listen_after_reply_seconds"]
+            self.ui.show("listen", "Listening…", shown, kind="open")
+        log(f"Listening early ({max(0.0, ends - time.time()):.1f}s before the voice ends).")
+
+    def overlapped(self, start) -> bool:
+        """Did this speech start while its own voice was still playing (early listening)?"""
+        return bool(self.early_at) and start >= self.early_at - 0.3 and (self.speaking or start < self.voice_done_at)
+
+    def after_voice(self, audio, start):
+        """The part of an utterance after its own voice ended (for voice match); None if too short to judge."""
+        if not self.overlapped(start):
+            return audio
+        end = time.time() if self.speaking else self.voice_done_at
+        rest = audio[int(max(0.0, end - start) * RATE):]
+        return rest if len(rest) >= int(0.5 * RATE) else None
 
     def close_open_window(self):
         """The open-mic window ended with nothing said: back to the normal 'Done' pill, which stays
@@ -3210,9 +4004,26 @@ class Listener:
         if now >= self.settings_check:
             self.settings_check = now + 1.0
             self.apply_settings()
+            self.check_restart_request()
+            self.speech.update()                       # GPU on AC, CPU on battery (speech_device)
+        if self.offline_queue and self.busy is None and now >= self.offline_check:
+            self.offline_check = now + 3.0
+            if online(max_age=0):
+                self.retry_offline()
         if (self.history and not self.speaking and self.busy is None
                 and now - self.last_activity > CONTEXT_WINDOW_S):
             self.end_conversation("15 minutes idle")
+        u = usage_fractions()
+        if u != self.sent_usage:
+            self.sent_usage = u
+            self.ui.usage(u)
+        if LABELS_REV[0] != self.sent_labels:          # a model version changed (e.g. Opus 5.5 -> 6)
+            self.sent_labels = LABELS_REV[0]
+            self.ui.labels(dict(MODEL_LABEL))
+        n = (_NET["ok"], len(self.offline_queue))
+        if n != self.sent_net:
+            self.sent_net = n
+            self.ui.net(*n)
         self.show_notice()
         try:
             self.update_duck()
@@ -3307,7 +4118,9 @@ class Listener:
                     continue
                 self.last_audio = time.time()
 
-                if self.speaking:                      # only listen for "Hey Claude" while talking
+                if self.speaking and not self.early_listening:
+                    self.maybe_listen_early()
+                if self.speaking and not self.early_listening:   # only listen for "Hey Claude" while talking
                     self.barge_ring.append(frame)
                     if (self.wake_on and time.time() >= self.barge_next
                             and len(self.barge_ring) >= int(1.2 / FRAME_S)):
@@ -3362,13 +4175,13 @@ def kill_children_with_me():
         log(f"Job object setup failed: {e!r}")
 
 
-def end_program(ui, action, listener=None):
+def end_program(ui, action, listener=None, backup=None):
     """Gear menu: "Restart Hey Claude" / "Shut down Hey Claude" (this program, never the laptop). The Claude
     sessions close with it (job object); a conversation that wasn't reviewed yet is reviewed at the next start."""
     def go():
         if action == "restart":
             ui.toast("Restarting…", 15)
-            if not start_relauncher():
+            if not start_relauncher(backup):
                 ui.toast("Couldn't restart (see hey-claude.log).", 5)
                 return
         log("Restarting (gear menu)." if action == "restart" else "Shutting down (gear menu).")
@@ -3386,11 +4199,14 @@ def end_program(ui, action, listener=None):
 
 
 TRAY = None                                            # the notification-area icon (tray.py), once started
+CLOCK_ENGINE = None                                    # decides what rings, plays the chime (clock_engine.py)
 
 
-def start_relauncher() -> bool:
-    """Have Windows (WMI) start relaunch.py outside our job object, where it outlives us."""
-    line = subprocess.list2cmdline([sys.executable, str(HERE / "relaunch.py"), str(os.getpid())])
+def start_relauncher(backup=None) -> bool:
+    """Have Windows (WMI) start relaunch.py outside our job object, where it outlives us. backup: a
+    backups\\self-edit-* folder to restore if the new code doesn't start (see relaunch.py)."""
+    line = subprocess.list2cmdline([sys.executable, str(HERE / "relaunch.py"), str(os.getpid())]
+                                   + ([str(backup)] if backup else []))
     ps = ("$ErrorActionPreference='Stop'; (Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
           "-Arguments @{CommandLine='" + line.replace("'", "''") + "'}).ReturnValue")
     try:
@@ -3422,11 +4238,87 @@ def load_wav(path):
     return data
 
 
-def load_whisper(name=WHISPER_MODEL):
+def load_whisper(name=WHISPER_MODEL, device="cpu"):
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     from faster_whisper import WhisperModel
-    return WhisperModel(name, device="cpu", compute_type="int8",
+    return WhisperModel(name, device=device, compute_type=GPU_COMPUTE if device == "cuda" else "int8",
                         download_root=str(MODELS), local_files_only=True)
+
+
+def add_cuda_dlls():
+    """cuBLAS / cuDNN come from the nvidia-*-cu12 pip packages in the venv; make Windows find their DLLs."""
+    for b in (HERE / ".venv" / "Lib" / "site-packages" / "nvidia").glob("*/bin"):
+        with contextlib.suppress(OSError):
+            os.add_dll_directory(str(b))
+        if str(b) not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = str(b) + os.pathsep + os.environ.get("PATH", "")
+
+
+class Speech:
+    """Which Whisper models are listening. large-v3-turbo + tiny.en on the NVIDIA GPU while plugged in (or
+    speech_device "gpu"); small.en + tiny.en on the CPU on battery (so the GPU can power down), with
+    speech_device "cpu", or if the GPU fails. The CPU models always stay loaded as the fallback; the GPU
+    ones load in the background (~3 s) and are dropped again on battery."""
+
+    def __init__(self, cpu, cpu_fast=None):
+        self.cpu, self.cpu_fast = cpu, cpu_fast
+        self.gpu = self.gpu_fast = None
+        self.loading, self.failed_at = False, 0.0
+
+    def want_gpu(self) -> bool:
+        mode = settings()["speech_device"]
+        if mode == "cpu" or (self.failed_at and time.time() - self.failed_at < GPU_RETRY_S):
+            return False
+        return mode == "gpu" or power_info()[0]
+
+    def update(self):
+        want = self.want_gpu()
+        if want and self.gpu is None and not self.loading:
+            self.loading = True
+            threading.Thread(target=self._load, daemon=True, name="gpu-speech").start()
+        elif not want and self.gpu is not None:
+            self.gpu = self.gpu_fast = None
+            log(f"Speech: back on the CPU ({WHISPER_MODEL}); GPU released.")
+
+    def _load(self):
+        try:
+            t = time.time()
+            add_cuda_dlls()
+            m = load_whisper(GPU_WHISPER_MODEL, "cuda")
+            m.transcribe(np.zeros(RATE, np.float32), language="en", beam_size=1, without_timestamps=True)
+            f = load_whisper(FAST_WAKE_MODEL, "cuda")
+            f.transcribe(np.zeros(RATE, np.float32), language="en", beam_size=1, without_timestamps=True)
+            if self.want_gpu():
+                self.gpu, self.gpu_fast = m, f
+                self.failed_at = 0.0
+                log(f"Speech: {GPU_WHISPER_MODEL} on the GPU ({time.time() - t:.1f}s to load).")
+        except Exception as e:
+            self.failed_at = time.time()
+            log(f"GPU speech unavailable ({e!r}); using {WHISPER_MODEL} on the CPU, retrying in "
+                f"{GPU_RETRY_S // 60} min.")
+        finally:
+            self.loading = False
+
+    def main(self):
+        return self.gpu or self.cpu
+
+    def fast(self):
+        return self.gpu_fast or self.cpu_fast or self.main()
+
+    def describe(self) -> str:
+        if self.gpu is not None:
+            return f"{GPU_WHISPER_MODEL} on the NVIDIA GPU"
+        if self.loading:
+            why = "loading the GPU model"
+        elif self.failed_at:
+            why = "the GPU failed, retrying later"
+        elif settings()["speech_device"] == "cpu":
+            why = "speech_device is cpu"
+        elif not power_info()[0] and settings()["speech_device"] == "auto":
+            why = "on battery"
+        else:
+            why = "GPU model not loaded yet"
+        return f"{WHISPER_MODEL} on the CPU ({why})"
 
 
 def load_fast_whisper():
@@ -3496,7 +4388,7 @@ def main():
         model = load_whisper()
         audio = load_wav(sys.argv[sys.argv.index("--transcribe") + 1])
         segs, _ = model.transcribe(audio, language="en", beam_size=1, vad_filter=True,
-                                   without_timestamps=True, hotwords=HOTWORDS)
+                                   without_timestamps=True, hotwords=speech_hotwords())
         text = " ".join(s.text.strip() for s in segs).strip()
         m = WAKE.search(text)
         cmd = text[m.end():].strip(" ,.!?") if m else ""
@@ -3525,9 +4417,9 @@ def main():
         steps = [("listen", "Listening…", "“add this to my tasks and”"), ("think", "Thinking · Sonnet", "“add this to my tasks”"),
                  ("act", "Working · Sonnet", "Looking at your screen"),
                  ("act", "Working · Sonnet", "TickTick: create task"),
-                 ("ask", "Question", "Which list should it go in, ENGL 101 or your Inbox?"),
-                 ("listen", "Listening for your answer…", "Which list should it go in, ENGL 101 or your Inbox?"),
-                 ("done", "Done", "Added it to ENGL 101 for Friday.")]
+                 ("ask", "Question", "Which list should it go in, Homework or your Inbox?"),
+                 ("listen", "Listening for your answer…", "Which list should it go in, Homework or your Inbox?"),
+                 ("done", "Done", "Added it to Homework for Friday.")]
         for i, s in enumerate(steps):
             overlay.root.after(1800 * i, lambda s=s: overlay._show(*s, None))
         overlay.root.after(1800 * len(steps) + 2500, overlay.root.quit)
@@ -3543,25 +4435,29 @@ def main():
                                      lambda a: clock.request_show() if a == "clock" else overlay.on_action(a), log)
         except Exception as e:
             log(f"Tray icon unavailable: {e!r}")
-    try:                                              # timers / alarms / stopwatch window (clock_ui.py)
-        from clock_ui import ClockWindow
-        try:
-            from hud import _set_app_identity
-        except Exception:
-            _set_app_identity = None
-        ClockWindow(overlay.root, getattr(overlay, "S", 1.0), HERE / "launcher" / "hey-claude.ico",
-                    _set_app_identity, get_volume, set_volume, log)
+    try:                                              # timers / alarms ring (clock_engine.py): card in the pill,
+        from clock_engine import ClockEngine          # panel in the chat window
+        globals()["CLOCK_ENGINE"] = ClockEngine(overlay.root, get_volume, set_volume, log,
+                                                on_show=getattr(overlay, "open_clock", None))
+        if hasattr(overlay, "attach_clock"):
+            overlay.attach_clock(CLOCK_ENGINE)
     except Exception as e:
-        log(f"Clock window unavailable: {e!r}")
+        log(f"Clock unavailable: {e!r}")
     use_normal_priority()                            # the scheduled task starts us below normal (choppy voice)
 
     def worker():
         try:
-            log(f"Hey Claude starting ({WHISPER_MODEL}, voice {settings()['voice']}).")
+            load_model_versions()                      # exact model names ("Opus 5.5") for the chat
+            log(f"Hey Claude starting ({WHISPER_MODEL}, GPU {GPU_WHISPER_MODEL} when plugged in, "
+                f"voice {settings()['voice']}).")
             model = load_whisper()
             fast = load_fast_whisper()
+            speech = Speech(model, fast)
+            speech.update()                          # starts loading the GPU model in the background
             voice = Voice()
-            lis = Listener(model, voice, overlay, fast_model=fast, chatlog=chatlog)
+            lis = Listener(model, voice, overlay, fast_model=fast, chatlog=chatlog, speech=speech)
+            if settings()["chat_window"] == "web" and hasattr(overlay, "start_web"):
+                overlay.start_web(lis.web_init)      # the Claude-app-style chat window (its own process)
             if lis.voiceid is not None and not lis.voiceid.enrolled:
                 overlay.show("done", "Hey Claude is ready",
                              "New: say “Hey Claude, learn my voice” to turn on voice match", hide_after=8)

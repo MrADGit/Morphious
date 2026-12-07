@@ -16,6 +16,8 @@ import re
 import threading
 import time
 
+AGENDA_RETRY_S = 120   # after a failed agenda check (offline, odd reply), try again this soon
+
 AGENDA_PROMPT = (
     "You fetch the user's upcoming calendar events and due tasks for a heads-up notifier on their laptop. "
     "READ ONLY: never create, change, complete or delete anything. Use the Google Calendar and TickTick "
@@ -68,7 +70,8 @@ class HeadsUps:
                     self._battery(s)
                     if time.time() >= next_check and self.awake():
                         next_check = time.time() + s["heads_up_check_minutes"] * 60
-                        self._agenda()
+                        if not self._agenda():
+                            next_check = time.time() + AGENDA_RETRY_S   # e.g. Wi-Fi not back yet after waking
                     self._due()
             except Exception as e:
                 self.log(f"Heads-up check failed: {e!r}")
@@ -113,11 +116,13 @@ class HeadsUps:
         except json.JSONDecodeError:
             data = None
         if not isinstance(data, dict):
-            self.log(f"Heads-up agenda check: no usable answer ({(reply or '')[:160]!r}).")
-            return
+            self.log(f"Heads-up agenda check: no usable answer ({(reply or '')[:160]!r}); "
+                     f"retrying in {AGENDA_RETRY_S // 60} min.")
+            return False
         events, tasks = data.get("events") or [], data.get("tasks") or []
         self.log(f"Heads-up agenda check ({time.time() - t:.1f}s): {len(events)} event(s), {len(tasks)} task(s).")
         self.schedule = self._plan(events, tasks, now)
+        return True
 
     def _plan(self, events, tasks, now):
         items = []

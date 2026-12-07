@@ -2,8 +2,9 @@
 Hey Claude's timers, alarms and stopwatch: the state, the voice phrases, the sounds, and a command line.
 
 State lives in workspace/clock.json, so timers and alarms survive a restart. Anything may change it (the
-voice commands in the listener, the clock window, or this file run from the command line by Claude); the
-clock window (clock_ui.py) re-reads it when it changes, decides when things ring, and plays the sounds.
+voice commands in the listener, the timers panel in the chat window via ui_op(), or this file run from the
+command line by Claude); the clock engine (clock_engine.py, in the listener) re-reads it when it changes,
+decides when things ring, plays the sounds, and shows the ring card in the pill.
 
 Command line (for Claude, when a request doesn't match the instant phrases):
     python clock.py "set a timer for 10 minutes for pasta"     any phrase handle_voice() understands
@@ -24,9 +25,9 @@ HERE = Path(__file__).resolve().parent
 STATE_FILE = HERE / "workspace" / "clock.json"
 SOUND_DIR = HERE / "sounds"
 LOCK_FILE = STATE_FILE.with_suffix(".lock")
-RING_LIMIT_S = 5 * 60            # a ringing timer/alarm goes quiet after this (the window still shows it)
+RING_LIMIT_S = 5 * 60            # defaults; settings.json may change them (ring_quiet_after_minutes,
 MISSED_AFTER_S = 30 * 60         # an alarm more than this late (laptop asleep) is reported missed, not rung
-SNOOZE_S = 5 * 60
+SNOOZE_S = 5 * 60                #   snooze_minutes, snooze_enabled, ring_min_volume): see cfg()
 POMODORO_S = 25 * 60
 
 try:
@@ -37,6 +38,40 @@ except Exception:                 # (run from elsewhere) digits only
             return float(s) if "." in str(s) else int(s)
         except ValueError:
             return None
+
+
+# ================================================================= settings (workspace/settings.json)
+
+_CFG = {"mtime": None, "data": {}}
+
+
+def cfg(key, default):
+    """A clock setting from settings.json (Hey Claude can change these by voice), re-read when it changes."""
+    path = HERE / "workspace" / "settings.json"
+    try:
+        mt = path.stat().st_mtime
+        if mt != _CFG["mtime"]:
+            _CFG["data"], _CFG["mtime"] = json.loads(path.read_text(encoding="utf-8")), mt
+    except Exception:
+        pass
+    v = _CFG["data"].get(key, default)
+    return v if isinstance(v, type(default)) or (isinstance(default, float) and isinstance(v, int)) else default
+
+
+def snooze_s():
+    return max(60, int(float(cfg("snooze_minutes", 5)) * 60))
+
+
+def snooze_on():
+    return bool(cfg("snooze_enabled", True))
+
+
+def ring_limit_s():
+    return max(60, int(float(cfg("ring_quiet_after_minutes", 5)) * 60))
+
+
+def ring_min_volume():
+    return max(0, min(100, int(cfg("ring_min_volume", 35))))
 
 
 # ================================================================= state
@@ -317,8 +352,10 @@ def _alarm_done(s, a):
         a["next"] = _next_at(a["hour"], a["minute"], a["repeat"])
 
 
-def snooze(seconds=SNOOZE_S, item_id=None):
+def snooze(seconds=None, item_id=None):
     """Ringing alarms ring again in `seconds`; ringing timers get that much more time."""
+    seconds = seconds or snooze_s()
+
     def fn(s):
         n = 0
         for t in s["timers"]:
@@ -333,7 +370,116 @@ def snooze(seconds=SNOOZE_S, item_id=None):
 
 
 def request_show(tab="timers"):
+    """Open the timers / alarms / stopwatch panel (in the chat window) on this tab. The clock engine in the
+    listener (clock_engine.py) notices the change and opens it."""
     edit(lambda s: s.__setitem__("show", {"t": time.time(), "tab": tab}))
+
+
+def ui_op(op, a=None):
+    """One button in the timers panel (chat window). -> {"ok": bool, "error": str?}. Plays the click sounds."""
+    a = a or {}
+    iid = a.get("id")
+    sound = None
+    if op == "timer_add":
+        sec = int(a.get("seconds") or 0) or parse_duration(str(a.get("text") or ""))
+        if not sec or sec <= 0:
+            return {"ok": False, "error": "duration"}
+        add_timer(sec, str(a.get("label") or "").strip().capitalize())
+        sound = "set"
+    elif op == "alarm_add":
+        rep = a.get("repeat") if a.get("repeat") in ("once", "daily", "weekdays") else "once"
+        hm = parse_time(str(a.get("text") or ""), prefer_am=rep != "once")
+        if hm is None:
+            return {"ok": False, "error": "time"}
+        add_alarm(hm[0], hm[1], str(a.get("label") or "").strip().capitalize(), rep)
+        sound = "set"
+    elif op in ("timer_toggle", "timer_plus", "timer_remove"):
+        def fn(s):
+            for t in list(s["timers"]):
+                if t["id"] != iid:
+                    continue
+                if op == "timer_toggle":
+                    if t["ends"] is None:
+                        t["ends"], t["left"] = time.time() + (t.get("left") or 0), None
+                    else:
+                        t["left"], t["ends"] = timer_left(t), None
+                elif op == "timer_plus":
+                    if t["ends"] is None:
+                        t["left"] = (t.get("left") or 0) + 60
+                    else:
+                        t["ends"] += 60
+                    t["duration"] += 60
+                else:
+                    s["timers"].remove(t)
+        edit(fn)
+    elif op in ("alarm_toggle", "alarm_remove", "alarm_repeat"):
+        def fn(s):
+            for al in list(s["alarms"]):
+                if al["id"] != iid:
+                    continue
+                if op == "alarm_toggle":
+                    al["enabled"], al["snoozed"] = not al["enabled"], None
+                    if al["enabled"]:
+                        al["next"] = _next_at(al["hour"], al["minute"], al["repeat"])
+                elif op == "alarm_repeat":
+                    order = ["once", "daily", "weekdays"]
+                    al["repeat"] = order[(order.index(al.get("repeat", "once")) + 1) % 3]
+                    al["next"] = _next_at(al["hour"], al["minute"], al["repeat"])
+                else:
+                    s["alarms"].remove(al)
+        edit(fn)
+    elif op == "sw_toggle":
+        def fn(s):
+            sw = s["stopwatch"]
+            if sw.get("start"):
+                sw["acc"], sw["start"] = stopwatch_elapsed(sw), None
+                return "stop"
+            sw["start"] = time.time()
+            return "start"
+        sound = edit(fn)
+    elif op == "sw_lap":
+        def fn(s):
+            sw = s["stopwatch"]
+            if sw.get("start"):
+                sw["laps"].append(stopwatch_elapsed(sw))
+                return True
+        sound = "lap" if edit(fn) else None
+    elif op == "sw_reset":
+        edit(lambda s: s.__setitem__("stopwatch", {"start": None, "acc": 0.0, "laps": []}))
+    elif op == "dismiss":
+        dismiss(iid)
+    elif op == "more":
+        return {"ok": bool(ring_more(iid))}
+    else:
+        return {"ok": False, "error": f"unknown op {op!r}"}
+    if sound:
+        play(sound)
+    return {"ok": True}
+
+
+def ring_more(item_id=None):
+    """The ring card's second button: snooze an alarm (if snooze is on), +1 minute for a timer."""
+    ring = [(k, i) for k, i in ringing() if item_id in (None, i["id"])]
+    if not ring:
+        return 0
+    alarm = any(k == "alarm" for k, _ in ring)
+    if alarm and not snooze_on():
+        return 0
+    return snooze(snooze_s() if alarm else 60, item_id)
+
+
+def snapshot():
+    """Everything the timers panel shows, with the clock settings it needs."""
+    s = load()
+    s.pop("show", None)
+    s["now"] = time.time()
+    s["cfg"] = {"snooze_on": snooze_on(), "snooze_min": snooze_s() // 60}
+    for a in s["alarms"]:
+        a["due"] = alarm_due(a)
+        a["when"] = ({"daily": "Every day", "weekdays": "Weekdays"}.get(a["repeat"])
+                     or (day_word(alarm_due(a)).capitalize() if a["enabled"] else "Off"))
+        a["time"] = fmt_clock(a["hour"], a["minute"])
+    return s
 
 
 def describe(state=None):
@@ -385,8 +531,10 @@ def handle_ringing(c):
     m = RINGING_MORE_RE.fullmatch(c)
     if m:
         sec = parse_duration(m.group("dur")) if m.group("dur") else None
+        if "snooze" in c and not snooze_on() and any(k == "alarm" for k, _ in ringing()):
+            return "Snooze is turned off in your settings. Say stop to dismiss it."
         if sec is None:
-            sec = SNOOZE_S if "snooze" in c else 60
+            sec = snooze_s() if "snooze" in c else 60
         snooze(sec)
         return f"Okay, {fmt_duration(sec)} more."
     return None
@@ -399,7 +547,7 @@ def handle_voice(c):
     c = re.sub(r"^(?:hey claude,? )?(?:can you |could you |please |i want (?:you )?to |i'?d like (?:you )?to )+", "", c)
     c = re.sub(r"\b([ap])\.\s?m\b\.?", r"\1m", c)
 
-    # ---- show the window
+    # ---- show the timers panel (in the chat window)
     m = re.fullmatch(r"(?:show|open|bring up|pull up|go to)(?: me)? (?:my |the |all my |all )?"
                      r"(timers?|alarms?|stopwatch|clock window|timer window|alarm window)", c)
     if m:

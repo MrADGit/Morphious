@@ -35,3 +35,14 @@ workspace/clock.tmp
 sounds/
 launcher/HeyClaude.exe
 launcher/build/
+
+# Working plans (private notes)
+plans/
+quick/
+workspace/.restart
+workspace/.selfedit-grant
+
+# Chat window: its size/position, uploaded files, learned model names
+workspace/chat-window.json
+workspace/uploads/
+workspace/model-versions.json

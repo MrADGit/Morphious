@@ -6,6 +6,7 @@ just starts the next file). Each line is one record:
   {"type": "start", "t": ...}                                         first line of a file
   {"type": "msg", "t": ..., "role": "user"|"assistant"|"note", "text": ..., "source": "voice"|"typed", ...}
   {"type": "reflected", "t": ..., "upto": N}                          learned memory reviewed through msg N
+  {"type": "end", "t": ...} / {"type": "resume", "t": ...}            closed / picked back up ("Continue this chat")
 """
 import json
 import threading
@@ -22,11 +23,13 @@ class ChatLog:
             self.dir.mkdir(parents=True, exist_ok=True)
             files = self.files()
             if files:                                  # restarted within the idle window: carry on
-                last = self.read(files[-1], types=("msg", "start", "end"))
+                newest = max(files, key=lambda f: f.stat().st_mtime)   # a resumed older chat is the newest
+                last = self.read(newest, types=("msg", "start", "end", "resume"))
                 last_t = max((r.get("t", 0) for r in last), default=0)
-                ended = any(r.get("type") == "end" for r in last)
+                marks = [r.get("type") for r in last if r.get("type") in ("start", "end", "resume")]
+                ended = bool(marks) and marks[-1] == "end"
                 if not ended and any(r.get("type") == "msg" for r in last) and time.time() - last_t < idle_s:
-                    self.path = files[-1]
+                    self.path = newest
         except Exception as e:
             self.log(f"Conversation log setup failed: {e!r}")
 
@@ -83,6 +86,15 @@ class ChatLog:
                 except Exception as e:
                     self.log(f"Couldn't mark the conversation ended: {e!r}")
         return old
+
+    def resume(self, path):
+        """Pick an older conversation back up: new messages are appended to its file."""
+        with self.lock:
+            self.path = Path(path)
+            try:
+                self._write(self.path, {"type": "resume", "t": time.time()})
+            except Exception as e:
+                self.log(f"Couldn't mark {self.path.name} resumed: {e!r}")
 
     def previous(self, before=None):
         """The conversation file before `before` (default: the current one; if there is no
