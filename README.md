@@ -79,7 +79,7 @@ conversation, or hold **F20** to talk.
 - **Memory.** `permanent.md` holds things you tell it to remember. `learned.md` is its own notes, reviewed
   automatically at the end of every conversation, including after a restart.
 - **Safety first.** Claude Code's auto permission mode checks every action. Destructive or outward-facing
-  actions always get a confirmation question. **Sending email and installing software are behind a code-enforced
+  actions always get a confirmation question. **Sending email, installing software and deleting are behind a code-enforced
   approval lock** (`approval_gate.py`): Send, and install commands (winget, `wsl --install`, msiexec, pip, npm…),
   are blocked unless you said or typed a clear "yes" to its question in the last 90 seconds. One yes allows one.
   **It can change its own code, but only with your yes:** the lock blocks edits to the program folder until you
@@ -359,7 +359,7 @@ A few details that took some figuring out:
 - Audio is never saved or uploaded. Only the text after the wake word (or what you type) goes to Claude, plus
   screenshots when your command refers to the screen.
 - Conversations, memory, settings and screenshots stay in `workspace/` on your machine and are git-ignored.
-- Connectors that could send messages on your behalf (Gmail, Slack and similar) are blocked for its Claude sessions.
+- All connectors and MCP servers are off for its Claude sessions, so calendar and task-app features don't work.
 
 ## Troubleshooting
 

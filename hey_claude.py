@@ -365,15 +365,9 @@ def learn_model(model_id):
         log(f"Couldn't save model versions: {e!r}")
 TOOLS = "PowerShell,Bash,Read,Glob,Grep,Edit,Write,WebSearch,WebFetch"   # + Task (sub-agents) for Opus
 QUICK_TOOLS = "WebSearch,WebFetch"    # the fast-answer session: answers questions, never touches the computer
-# Connectors a voice command may use. Everything else on the account is blocked
-# (so a misheard command can never send an email or Slack message).
-# Email is done in the BROWSER (compose tab + pressing Send), never through the Gmail connector
-# (user choice: no direct access). The Send press is guarded by the approval lock below.
-BLOCKED_CONNECTORS = [
-    "mcp__claude_ai_Gmail", "mcp__claude_ai_Slack", "mcp__claude_ai_Google_Drive",
-    "mcp__claude_ai_Google_Docs", "mcp__claude_ai_Google_Sheets", "mcp__claude_ai_Google_Slides",
-    "mcp__claude_ai_Claude_Docs", "mcp__claude_ai_Crypto_com", "mcp__claude_ai_Microsoft_365",
-]
+# Connectors and MCP servers are OFF for every session: --strict-mcp-config loads only servers passed with
+# --mcp-config, and none are passed. Nothing on the account (mail, drive, calendar...) is reachable by voice.
+NO_CONNECTORS = ["--strict-mcp-config"]
 
 # ---- approval lock: a hook that blocks sending unless the user just said a clear "yes"
 APPROVAL_TOKEN = WORKSPACE / ".approval"
@@ -1597,10 +1591,7 @@ class ClaudeSession:
              "--no-session-persistence",
              "--tools", TOOLS + (",Task" if self.model == "opus" else "")]
         a += ["--settings", APPROVAL_HOOK_SETTINGS]   # pressing Send needs a fresh spoken "yes" (all models)
-        if self.model == "haiku":
-            a += ["--strict-mcp-config"]             # simple commands: no connectors, faster
-        else:
-            a += ["--disallowedTools", *BLOCKED_CONNECTORS]
+        a += NO_CONNECTORS
         return a
 
     def start(self):
@@ -1963,7 +1954,7 @@ class HeadsUpSession(ClaudeSession):
         return [str(CLAUDE), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                 "--model", self.model, "--effort", "low", "--tools", "", "--no-session-persistence",
                 "--permission-mode", "auto", "--permission-prompts", "none", "--system-prompt", AGENDA_PROMPT,
-                "--disallowedTools", *BLOCKED_CONNECTORS]
+                *NO_CONNECTORS]
 
     def start(self):
         HEADSUP_DIR.mkdir(exist_ok=True)

@@ -5,6 +5,7 @@ A few actions need the user's explicit "yes" first, enforced here in code rather
 - pressing Send on an email (the send-compose.ps1 helper, or any Ctrl+Enter keystroke). Email is done in
   the browser: compose-email.ps1 opens a filled-in Gmail compose tab (allowed freely), and pressing Send is
   the only step that needs approval;
+- deleting or wiping anything (Remove-Item, del, rm, emptying the Recycle Bin, git clean...);
 - installing software (winget, choco, scoop, wsl --install, msiexec, Add-AppxPackage, Install-Module /
   Install-Package, pip and npm installs);
 - trusting skills (`hey_claude.py --verify-skills`);
@@ -42,6 +43,19 @@ INSTALL_RE = re.compile(
     r"|\binstall-(?:module|package|script|psresource)\b|\bpip3?(?:\.exe)?\s+install\b|\b-m\s+pip\s+install\b"
     r"|\bnpm(?:\.cmd)?\s+(?:i|install|add)\b|\b(?:pnpm|yarn)\s+(?:add|install)\b|\bdism(?:\.exe)?\b[^\n]*/enable-feature"
     r"|\benable-windowsoptionalfeature\b|\badd-windowscapability\b")
+
+# Deleting or wiping. It errs on the side of asking: a harmless command that matches just needs a yes.
+DELETE_RE = re.compile(
+    r"\b(?:remove-\w+|clear-content|clear-recyclebin|clear-disk|format-volume|diskpart|rimraf|sendtorecyclebin)\b"
+    r"|(?<![\w.\-$])(?:rm|del|erase|rmdir|rd|ri|unlink|shred)(?:\.exe)?(?=$|[\s;|&)'\"/])"
+    r"|\.delete\w*\s*\(|::\s*delete\w*"
+    r"|\bos\.(?:remove|unlink|rmdir|removedirs)\b|\brmtree\b|\.unlink\s*\("
+    r"|\bgit\b[^\n;|&]*\s(?:clean\b|reset\s+--hard)"
+    r"|\brobocopy\b[^\n]*\s/(?:mir|purge|mov|move)\b|\bformat(?:\.com)?\s+[a-z]:"
+    r"|(?<!\w)-delete\b|invokeverb\(\s*['\"]delete"
+    r"|(?<![\w-])-(?:e|ec|enc|encodedcommand)\s+[a-z0-9+/=]{16,}")      # encoded: can't be checked
+# The lock's own "yes" files: only the listener may write them, never Claude.
+TOKEN_RE = re.compile(r"(?:^|[\\/\"'\s=])\.approval\b|\.selfedit-grant")
 
 raw = sys.stdin.buffer.read().decode("utf-8", errors="replace").lstrip("﻿")
 try:
@@ -81,6 +95,13 @@ def self_edit() -> bool:
             i = command.find(variant, i + 1)
     return False
 
+shell_text = str(tool_input.get("command", "")).lower() if tool else command
+target = str(tool_input.get("file_path", "")) if tool in ("Edit", "Write") else shell_text
+if TOKEN_RE.search(target.lower()):
+    print("Blocked by the approval lock: its own approval files can't be touched. Ask the user instead.",
+          file=sys.stderr)
+    sys.exit(2)
+
 if tool in ("Edit", "Write"):
     if not self_edit():
         sys.exit(0)                                    # editing anything else (memory, skills...): fine
@@ -91,6 +112,8 @@ elif INSTALL_RE.search(command):
     kind = "install"
 elif "verify-skills" in command:
     kind = "verify"
+elif DELETE_RE.search(shell_text):                     # before self-edit: its 15-minute window never covers deleting
+    kind = "delete"
 elif self_edit():
     kind = "selfedit"
 else:
@@ -127,6 +150,10 @@ if kind == "verify":
     print("Blocked by the approval lock: marking skills as trusted needs the user's clear yes first. Read the "
           "new or changed skills' scripts, then ask ONE question naming them, and wait for a clear yes.",
           file=sys.stderr)
+elif kind == "delete":
+    print("Blocked by the approval lock: deleting needs the user's clear yes first (spoken or typed in the chat "
+          "window, within the last 90 seconds). Ask ONE question naming exactly what will be deleted and where, "
+          "wait for a clear yes, then run that one command right away.", file=sys.stderr)
 elif kind == "install":
     print("Blocked by the approval lock: installing software needs the user's clear yes first (spoken or typed "
           "in the chat window, within the last 90 seconds). Ask ONE question naming exactly what you'll install "
