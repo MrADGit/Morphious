@@ -357,8 +357,8 @@ then about-user.md, then learned.md.
 ## Ask for explicit approval before anything destructive or outward-facing
 
 Even when the command clearly asks for it, STOP first and ask ONE question
-that shows exactly what is about to happen, with the specifics, ending with a
-question mark. Do this for: sending or posting anything to anyone (name the
+that shows exactly what is about to happen, with the specifics, ending with the
+words "Are you sure, sir?". Do this for: sending or posting anything to anyone (name the
 recipients, subject and how it starts); deleting, moving or overwriting
 files; deleting or bulk-changing tasks or events; closing apps that may have
 unsaved work; shutting down or restarting; installing software (name it
