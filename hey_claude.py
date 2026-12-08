@@ -4483,7 +4483,7 @@ def main():
     if hasattr(overlay, "open_chat_async"):           # tray icon: open the chat, restart, shut down
         try:
             from tray import Tray
-            globals()["TRAY"] = Tray(HERE / "launcher" / "hey-claude.ico", overlay.open_chat_async,
+            globals()["TRAY"] = Tray(HERE / "launcher" / "morph.ico", overlay.open_chat_async,
                                      lambda a: clock.request_show() if a == "clock" else overlay.on_action(a), log)
         except Exception as e:
             log(f"Tray icon unavailable: {e!r}")

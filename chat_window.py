@@ -358,7 +358,7 @@ class App:
             sys.path.insert(0, str(HERE))
             from tray import load_icon
             from hud import _set_app_identity
-            ico = HERE / "launcher" / "hey-claude.ico"
+            ico = HERE / "launcher" / "morph.ico"
             for which, size in ((0, 16), (1, 32)):
                 hi = load_icon(ico, size)
                 if hi:

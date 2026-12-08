@@ -108,7 +108,7 @@ def _set_app_identity(hwnd):
     here = Path(__file__).resolve().parent
     props = {5: "HeyClaude.App",                                            # System.AppUserModel.ID
              2: '"' + str(here / "launcher" / "HeyClaude.exe") + '"',       # .RelaunchCommand
-             3: str(here / "launcher" / "hey-claude.ico") + ",0",           # .RelaunchIconResource
+             3: str(here / "launcher" / "morph.ico") + ",0",           # .RelaunchIconResource
              4: "Hey Claude"}                                               # .RelaunchDisplayNameResource
     shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
     iid = _GUID(0x886D8EEB, 0x8CF2, 0x4446, (ctypes.c_ubyte * 8)(0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99))
@@ -306,7 +306,7 @@ class Hud:
             pass
         try:                                                             # the app icon (taskbar, Alt+Tab)
             from tray import load_icon
-            ico = Path(__file__).resolve().parent / "launcher" / "hey-claude.ico"
+            ico = Path(__file__).resolve().parent / "launcher" / "morph.ico"
             for which, size in ((0, 16), (1, 32)):                       # ICON_SMALL, ICON_BIG
                 h = load_icon(ico, size)
                 if h:
