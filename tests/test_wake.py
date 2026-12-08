@@ -29,6 +29,13 @@ class WakeTest(unittest.TestCase):
         self.assertEqual(written_as("hey more fious stop"), "hey Morphious stop")
         self.assertEqual(written_as("it morphs into a car"), "it morphs into a car")
 
+    def test_nickname_wakes_it(self):
+        for text in ("Hey Morph, open Notepad", "hey morf what time is it", "Hey, Morph."):
+            self.assertIsNotNone(WAKE.search(text), text)
+        self.assertEqual(WAKE.sub("", "Hey Morph, open Notepad"), "open Notepad")
+        self.assertEqual(written_as("Hey Morph, stop"), "Hey Morph, stop")
+        self.assertIsNone(WAKE.search("hey more of this"))
+
     def test_name_is_said_as_morpheus(self):
         self.assertEqual(say_as("I am Morphious."), "I am Morpheus.")
 
