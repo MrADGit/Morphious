@@ -125,6 +125,8 @@ try:
 except Exception:
     fresh = False
 
+SURE = ' End the question with exactly: "Are you sure, sir?"'
+
 if kind == "selfedit":
     try:
         granted = 0 <= time.time() - float(GRANT.read_text(encoding="utf-8").strip()) < GRANT_S
@@ -139,7 +141,8 @@ if kind == "selfedit":
     print("Blocked by the approval lock: editing Hey Claude's own code needs the user's clear yes first. Ask ONE "
           "question naming the file(s) and the change, wait for a clear yes, then back up the files to "
           "backups\self-edit-<date-time>\ (same relative paths) before editing. One yes allows 15 minutes of "
-          "edits.", file=sys.stderr)
+          "edits." + SURE,
+          file=sys.stderr)
     sys.exit(2)
 
 if fresh:
@@ -148,20 +151,20 @@ if fresh:
 
 if kind == "verify":
     print("Blocked by the approval lock: marking skills as trusted needs the user's clear yes first. Read the "
-          "new or changed skills' scripts, then ask ONE question naming them, and wait for a clear yes.",
+          "new or changed skills' scripts, then ask ONE question naming them, and wait for a clear yes." + SURE,
           file=sys.stderr)
 elif kind == "delete":
     print("Blocked by the approval lock: deleting needs the user's clear yes first (spoken or typed in the chat "
           "window, within the last 90 seconds). Ask ONE question naming exactly what will be deleted and where, "
-          "wait for a clear yes, then run that one command right away.", file=sys.stderr)
+          "wait for a clear yes, then run that one command right away." + SURE, file=sys.stderr)
 elif kind == "install":
     print("Blocked by the approval lock: installing software needs the user's clear yes first (spoken or typed "
           "in the chat window, within the last 90 seconds). Ask ONE question naming exactly what you'll install "
           "and from where (winget, the Microsoft Store, wsl --install or the vendor's official installer), wait "
-          "for a clear yes, then run the install command right away.", file=sys.stderr)
+          "for a clear yes, then run the install command right away." + SURE, file=sys.stderr)
 else:
     print("Blocked by the approval lock: pressing Send needs the user's approval first (a clear yes, spoken or "
           "typed in the chat window). "
           "Ask ONE confirmation question that names the recipient(s), the subject and how it starts, "
-          "and wait for a clear yes before trying again.", file=sys.stderr)
+          "and wait for a clear yes before trying again." + SURE, file=sys.stderr)
 sys.exit(2)
