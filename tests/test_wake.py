@@ -1,0 +1,32 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from wake import NEAR_WAKE_RE, WAKE, say_as  # noqa: E402
+
+
+class WakeTest(unittest.TestCase):
+    def test_spellings_wake_it(self):
+        for name in ("Morphious", "Morpheus", "Morphius", "Morfeus", "Morfious", "Morpheous", "more fious",
+                     "Morphus"):
+            with self.subTest(name=name):
+                m = WAKE.search(f"Hey {name}, open Notepad.")
+                self.assertIsNotNone(m)
+                self.assertEqual(f"Hey {name}, open Notepad."[m.end():], "open Notepad.")
+
+    def test_other_speech_does_not(self):
+        for text in ("Hey Claude, open Notepad", "hey more of this", "hey Morgan", "the film had Morpheus in it",
+                     "hey Murphy", "hey, morning"):
+            with self.subTest(text=text):
+                self.assertIsNone(WAKE.search(text))
+
+    def test_misheard_hey(self):
+        self.assertIsNotNone(NEAR_WAKE_RE.match("Tick Morpheus."))
+
+    def test_name_is_said_as_morpheus(self):
+        self.assertEqual(say_as("I am Morphious."), "I am Morpheus.")
+
+
+if __name__ == "__main__":
+    unittest.main()

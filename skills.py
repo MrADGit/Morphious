@@ -97,7 +97,7 @@ def parse_number(s):
 
 def normalize(command: str) -> str:
     c = command.lower().strip()
-    c = re.sub(r"^(?:hey,? claude[,.!]?\s*)", "", c)
+    c = re.sub(r"^(?:hey,? morph(?:ious|ius|eus)[,.!]?\s*)", "", c)
     c = re.sub(r"^(?:please|can you|could you|would you|will you)\s+", "", c)
     c = re.sub(r"[\s,]+please$", "", c)
     return re.sub(r"[.!?,]+$", "", c).strip()

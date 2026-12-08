@@ -19,7 +19,7 @@ WM_OPEN_CHAT = 0x8001                       # WM_APP + 1, posted by the launcher
 WM_TRAY = 0x8002                            # WM_APP + 2, the icon's callback message
 _NIM_ADD, _NIM_MODIFY, _NIM_DELETE, _NIM_SETVERSION = 0, 1, 2, 4
 _NIF_MESSAGE, _NIF_ICON, _NIF_TIP, _NIF_SHOWTIP = 0x1, 0x2, 0x4, 0x80
-_MENU = [(1, "Open chat"), (2, "New conversation"), (5, "Timers && alarms"), None, (3, "Restart Hey Claude"), (4, "Shut down Hey Claude")]
+_MENU = [(1, "Open chat"), (2, "New conversation"), (5, "Timers && alarms"), None, (3, "Restart Morphious"), (4, "Shut down Morphious")]
 
 _u32 = ctypes.WinDLL("user32", use_last_error=True)
 _shell = ctypes.WinDLL("shell32", use_last_error=True)
@@ -105,7 +105,7 @@ class Tray:
         nid = _NOTIFYICONDATA(cbSize=ctypes.sizeof(_NOTIFYICONDATA), hWnd=self.hwnd, uID=1,
                               uFlags=_NIF_MESSAGE | _NIF_ICON | _NIF_TIP | _NIF_SHOWTIP,
                               uCallbackMessage=WM_TRAY, hIcon=self.hicon)
-        nid.szTip = "Hey Claude"
+        nid.szTip = "Morphious"
         return nid
 
     def _add(self):

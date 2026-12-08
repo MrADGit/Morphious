@@ -570,7 +570,7 @@ class Hud:
         self.hdot = tk.Canvas(h, width=px(12), height=px(12), bg=self.BG, highlightthickness=0)
         self.hdot.pack(side="left", padx=(px(18), px(10)))
         self.hdot_id = self.hdot.create_oval(px(1), px(1), px(11), px(11), fill=self.ACCENT, outline="")
-        self.htitle = tk.Label(h, text="Hey Claude", font=self.f_head, fg=self.FG, bg=self.BG)
+        self.htitle = tk.Label(h, text="Morphious", font=self.f_head, fg=self.FG, bg=self.BG)
         self.htitle.pack(side="left")
         self.hstatus = tk.Label(h, text="Ready", font=self.f_small, fg=self.SUB, bg=self.BG)
         self.hstatus.pack(side="left", padx=(px(10), 0), pady=(px(2), 0))
@@ -665,8 +665,8 @@ class Hud:
                      (ICON["mic"], "Set up voice match", lambda: (self._close_menu(), self._act("enroll"))),
                      (ICON["folder"], "Open conversation logs", self._open_logs),
                      None,                             # divider
-                     (ICON["restart"], "Restart Hey Claude", "restart"),
-                     (ICON["power"], "Shut down Hey Claude", "shutdown")):
+                     (ICON["restart"], "Restart Morphious", "restart"),
+                     (ICON["power"], "Shut down Morphious", "shutdown")):
             if item is None:
                 tk.Frame(m, bg=self.BORDER, height=1).pack(fill="x", pady=px(3))
                 continue
@@ -1110,7 +1110,7 @@ class Hud:
         cy = max(px(120), self.view_h / 2 - px(30))
         b = _Block("empty", tag, 0)
         ids = [cv.create_text(mid, cy, text="How can I help?", font=self.f_empty, fill=self.FG, tags=tag),
-               cv.create_text(mid, cy + px(34), text="Type a message, or say “Hey Claude”.", font=self.f_small,
+               cv.create_text(mid, cy + px(34), text="Type a message, or say “Hey Morphious”.", font=self.f_small,
                               fill=self.SUB, tags=tag),
                cv.create_text(mid, cy + px(56), text="Tap F20 to open this anytime  ·  hold F20 to talk",
                               font=self.f_small, fill=self.MUTED, tags=tag)]
@@ -1609,7 +1609,7 @@ class Hud:
         self.hide_at, self.lingering = None, False
         if self._cursor_in(self.geo, self.px(4)):
             self.peek = True; self.peek_t0 = 0.0
-            self._pill_config("idle", "Hey Claude", self._peek_sub())
+            self._pill_config("idle", "Morphious", self._peek_sub())
             self._pill_show()
             return
         on, off = self._pill_target()
@@ -1626,7 +1626,7 @@ class Hud:
 
     def _peek_show(self):
         self.peek, self.peek_t0 = True, time.time()
-        self._pill_config("idle", "Hey Claude", self._peek_sub())
+        self._pill_config("idle", "Morphious", self._peek_sub())
         self._chips_update(time.time())
         self._pill_show()
 
@@ -2005,7 +2005,7 @@ class Hud:
             elif self.ring_shown:
                 self.log(f"(toast while ringing) {msg[1]}")
             else:
-                self._pill_config("idle", "Hey Claude", msg[1])
+                self._pill_config("idle", "Morphious", msg[1])
                 self._pill_show()
                 self.hide_at = time.time() + msg[2]
         elif kind == "affinity":

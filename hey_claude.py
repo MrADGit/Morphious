@@ -274,7 +274,7 @@ def continue_s() -> float:
 def wake_profile() -> dict:
     return WAKE_PROFILES.get(settings()["wake_sensitivity"], WAKE_PROFILES["high"])
 
-HOTWORDS = ("Hey Claude. Lock. Sleep. Hibernate. Pause. Resume. Snooze. Stop. Timer, alarm, stopwatch. "
+HOTWORDS = ("Hey Morpheus. Lock. Sleep. Hibernate. Pause. Resume. Snooze. Stop. Timer, alarm, stopwatch. "
             "Chrome, Spotify, Discord, TickTick, Calculator, Settings, Wi-Fi, hotspot, volume, caps lock, num lock.")
 
 
@@ -299,16 +299,8 @@ def fix_command(text: str) -> str:
         return fixed
     return text
 
-# small.en sometimes mishears a paused "Hey Claude." as "Tick Claude." / "8 Claude.": one short word + Claude,
-# at the very start. Only used to confirm a wake word the fast spotter already heard.
-NEAR_WAKE_RE = re.compile(r"^\W*(?:[\w']{1,7}[\s,.!-]+)?(?:claude|claud|cloud|clod|clawed|claw|klaud|clyde)\b"
-                          r"[\s,.!?-]*", re.I)
-
-WAKE = re.compile(
-    r"\b(?:hey|hi|hay|heh|okay|ok)[\s,.!-]*"
-    r"(?:claude|claud|cloud|clod|clawed|claw|klaud|clyde)\b[\s,.!?-]*",
-    re.IGNORECASE,
-)
+# The wake word patterns live in wake.py (tested in tests/test_wake.py).
+from wake import NEAR_WAKE_RE, WAKE, say_as
 
 # ---- Claude sessions
 CLAUDE_TIMEOUT_S = 180
@@ -453,10 +445,10 @@ STOP_TASK_RE = re.compile(r"(?:stop|cancel|never ?mind|forget it|stop (?:that|it
 ENROLL_RE = re.compile(r"(?:learn|enroll|train on|set up|setup|teach (?:you|it)|register) (?:my voice|voice (?:match|"
                        r"matching|id|recognition))(?: again)?|voice (?:match )?set ?up", re.I)
 ENROLL_PHRASES = [
-    "Hey Claude, what's the weather like tomorrow?",
-    "Hey Claude, open Spotify and play something relaxing.",
-    "Hey Claude, add a reminder to call home tonight at eight.",
-    "Hey Claude, what's on my calendar this week?",
+    "Hey Morphious, what's the weather like tomorrow?",
+    "Hey Morphious, open Spotify and play something relaxing.",
+    "Hey Morphious, add a reminder to call home tonight at eight.",
+    "Hey Morphious, what's on my calendar this week?",
     "The quick brown fox jumps over the lazy dog, then naps in the sun.",
 ]
 FORGET_VOICE_RE = re.compile(r"forget my voice|(?:delete|reset|clear|erase) (?:my )?voice ?(?:print|profile|match)", re.I)
@@ -1348,6 +1340,7 @@ class Voice:
             log(f"Kokoro unavailable, using Windows voice: {e!r}")
 
     def _make(self, text):
+        text = say_as(text)
         voice = settings()["voice"]
         try:
             if voice not in self.kokoro.get_voices():
@@ -1817,7 +1810,7 @@ def chat_text(reply: str) -> str:
 
 TRIAGE_DIR = HERE / "triage"
 TRIAGE_PROMPT = (
-    "You are a filter for a voice assistant called Hey Claude on a laptop in a noisy college dorm room. "
+    "You are a filter for a voice assistant called Morphious (Morph) on a laptop in a noisy college dorm room. "
     "You get speech-to-text captured right after its wake word (or right after it finished replying). Decide if "
     "the text is a request, question, or answer DIRECTED AT THE ASSISTANT by its user, or if it is gibberish, "
     "a transcription of noise, a fragment with no request in it, or people talking to each other (roommates' "
@@ -1903,8 +1896,8 @@ class QuickSession(ClaudeSession):
 
 
 QUICK_DIR = HERE / "quick"
-QUICK_PROMPT = """You are the fast-answer mode of Hey Claude, a voice assistant on the user's Windows laptop.
-You are Claude. You get plain questions and conversation; another, slower session of you does anything on the
+QUICK_PROMPT = """You are the fast-answer mode of Morphious (Morph for short), a voice assistant on the user's Windows PC.
+You are Claude underneath, and say so if asked. You get plain questions and conversation; another, slower session of you does anything on the
 computer. Be genuinely smart and correct: think it through, but answer fast.
 
 How to answer:
@@ -2055,7 +2048,7 @@ QUESTION_RE = re.compile(
 NOT_QUICK_RE = re.compile(
     r"\b(?:my (?:laptop|computer|pc|screen|battery|volume|wi-?fi|internet|files?|folders?|desktop|downloads?|"
     r"documents?|music|spotify|playlists?|apps?|windows?|tabs?|memory|settings?|timers?|alarms?|stopwatch|"
-    r"clipboard|skills?|voice|notes?)|you(?:r)? (?:settings?|skills?|memory|code|program|voice)|hey claude|"
+    r"clipboard|skills?|voice|notes?)|you(?:r)? (?:settings?|skills?|memory|code|program|voice)|hey morphious|"
     r"(?:is|are) (?:playing|running|open|installed|charging)|what'?s playing|now playing|this song|current song|"
     r"on (?:the |my )?screen|clipboard|"
     r"settings?|skills?|install|configure|set up|setup|fix|debug|code|script|program|"
@@ -2823,7 +2816,7 @@ class Listener:
         small.en must confirm before anything is acted on. at_start: match must begin the transcript."""
         segs, _ = self.speech.fast().transcribe(audio, language="en", beam_size=1, vad_filter=False,
                                              condition_on_previous_text=False, without_timestamps=True,
-                                             hotwords="Hey Claude.")
+                                             hotwords="Hey Morpheus.")
         m = WAKE.search(" ".join(s.text.strip() for s in segs).strip())
         return bool(m) and (not at_start or m.start() < 4)
 
@@ -3172,7 +3165,7 @@ class Listener:
             if e["misses"] >= 2:
                 self.enroll = None
                 log("Voice match setup cancelled (nothing said).")
-                self.ui.show("error", "Voice setup cancelled", "Say “Hey Claude, learn my voice” to try again.",
+                self.ui.show("error", "Voice setup cancelled", "Say “Hey Morphious, learn my voice” to try again.",
                              hide_after=5)
             else:
                 e["deadline"] = now + 12
@@ -4447,7 +4440,7 @@ def main():
     def worker():
         try:
             load_model_versions()                      # exact model names ("Opus 5.5") for the chat
-            log(f"Hey Claude starting ({WHISPER_MODEL}, GPU {GPU_WHISPER_MODEL} when plugged in, "
+            log(f"Morphious starting ({WHISPER_MODEL}, GPU {GPU_WHISPER_MODEL} when plugged in, "
                 f"voice {settings()['voice']}).")
             model = load_whisper()
             fast = load_fast_whisper()
@@ -4458,10 +4451,10 @@ def main():
             if settings()["chat_window"] == "web" and hasattr(overlay, "start_web"):
                 overlay.start_web(lis.web_init)      # the Claude-app-style chat window (its own process)
             if lis.voiceid is not None and not lis.voiceid.enrolled:
-                overlay.show("done", "Hey Claude is ready",
-                             "New: say “Hey Claude, learn my voice” to turn on voice match", hide_after=8)
+                overlay.show("done", "Morphious is ready",
+                             "New: say “Hey Morphious, learn my voice” to turn on voice match", hide_after=8)
             else:
-                overlay.show("done", "Hey Claude is ready", "Say “Hey Claude”, or tap F20 to type", hide_after=3)
+                overlay.show("done", "Morphious is ready", "Say “Hey Morphious”, or tap F20 to type", hide_after=3)
             log("Ready.")
             lis.run()
         except Exception as e:
