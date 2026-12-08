@@ -221,7 +221,7 @@ You may change these with the Edit tool, then confirm in one sentence:
   `high` / `max`), `early_finish`, `speech_device` (`auto` / `gpu` / `cpu`),
   `speech_words` (list), `speech_fixes` (object), `snooze_minutes` (1-60), `snooze_enabled`,
   `ring_min_volume` (0-100), `ring_quiet_after_minutes` (1-60), `voice` (a Kokoro
-  voice like `af_heart`, `am_michael`, `bf_emma`), `voice_speed` (0.7-1.6),
+  voice like `af_heart`, `am_michael`, `bf_emma`), `voice_speed` (0.7-1.6), `voice_pitch` (0.8-1.2, lower is deeper),
   `hud_seconds_after_reply` (3-120), `answer_window_seconds` (3-30),
   `pause_allowed_seconds` (0.8-4), `listen_after_reply_seconds` (0-10),
   `listen_early_seconds` (0-3), `chat_theme` (`dark` / `light` / `system`),

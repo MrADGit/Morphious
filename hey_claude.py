@@ -76,8 +76,8 @@ WHISPER_MODEL = "small.en"            # CPU model: on battery, with speech_devic
 GPU_WHISPER_MODEL = "large-v3-turbo"  # NVIDIA GPU model: ~4x faster than small.en on the CPU and far more accurate
 GPU_COMPUTE = "int8_float16"          # (test set: 1% word errors at ~0.25 s vs 9% at ~1.1 s for small.en)
 GPU_RETRY_S = 600                     # after the GPU fails to load, try again this much later
-VOICE = "af_heart"             # Kokoro voice: af_heart, af_bella, am_michael, am_puck, bf_emma, bm_george...
-VOICE_SPEED = 1.1
+VOICE = "bm_lewis"             # Kokoro voice: af_heart, af_bella, am_michael, am_puck, bf_emma, bm_george...
+VOICE_SPEED = 1.0
 VOICE_LEAD_S = 0.15            # silence before speech when the speaker is already awake (see Voice.warm)
 VOICE_COLD_LEAD_S = 0.8        # ...and when it isn't: a sleeping Bluetooth speaker drops ~0.5-1 s
 VOICE_STAY_AWAKE_S = 6.0       # keep the speaker awake this long after a reply (follow-ups start clean)
@@ -145,8 +145,9 @@ DEFAULT_SETTINGS = {
     "ring_min_volume": 35,         # while an alarm / timer rings, the volume is at least this (0 = leave it)
     "ring_quiet_after_minutes": 5, # a ringing alarm / timer goes quiet after this long (the ring card stays)
     "pill_timer_chips": True,      # the dropped pill lists running timers / next alarms / the stopwatch
-    "voice": "af_heart",
-    "voice_speed": 1.1,
+    "voice": "bm_lewis",
+    "voice_speed": 1.0,
+    "voice_pitch": 0.92,           # below 1 = deeper, above 1 = higher
     "hud_seconds_after_reply": 10,
     "answer_window_seconds": 8,
     "pause_allowed_seconds": 1.4,
@@ -218,7 +219,7 @@ class Settings:
                 d[key] = min(hi, max(lo, float(raw.get(key, d[key]))))
             except (TypeError, ValueError):
                 pass
-        num("voice_speed", 0.7, 1.6); num("hud_seconds_after_reply", 3, 120)
+        num("voice_speed", 0.7, 1.6); num("voice_pitch", 0.8, 1.2); num("hud_seconds_after_reply", 3, 120)
         num("answer_window_seconds", 3, 30); num("pause_allowed_seconds", 0.8, 4.0)
         num("listen_after_reply_seconds", 0, 10); num("listen_early_seconds", 0, 3)
         if str(raw.get("wake_sensitivity", "")).lower() in WAKE_PROFILES:
@@ -1354,7 +1355,14 @@ class Voice:
         except Exception:
             pass
         lang = "en-gb" if voice.startswith("b") else "en-us"
-        return self.kokoro.create(text, voice=voice, speed=settings()["voice_speed"], lang=lang)
+        # Pitch: make the speech a bit faster (or slower), then stretch it back. The sample rate stays the
+        # same, so the speaker stream is untouched, and the talking speed stays at voice_speed.
+        pitch = settings()["voice_pitch"]
+        audio, sr = self.kokoro.create(text, voice=voice, speed=settings()["voice_speed"] / pitch, lang=lang)
+        if pitch != 1.0 and len(audio):
+            n = int(round(len(audio) / pitch))
+            audio = np.interp(np.arange(n) * pitch, np.arange(len(audio)), audio).astype(np.float32)
+        return audio, sr
 
     # Speech runs on its own thread so the listener can keep hearing "Hey Claude" while it talks.
     # The ONLY thing that stops it early is stop(), which the listener calls on "Hey Claude".
