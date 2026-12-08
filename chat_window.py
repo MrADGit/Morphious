@@ -31,6 +31,8 @@ from pathlib import Path
 
 import webview
 
+import placement
+
 HERE = Path(__file__).resolve().parent
 UI = HERE / "chatui" / "index.html"
 WORKSPACE = HERE / "workspace"
@@ -85,6 +87,34 @@ def chat_title(msgs) -> str:
             t = re.sub(r"\(Attached files:.*?\)", "", t).strip()
             return (t[:70] + "…") if len(t) > 70 else t
     return "(no messages)"
+
+
+class MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD),
+                ("szDevice", wt.WCHAR * 32)]
+
+
+def work_areas() -> dict:
+    """{display number: (left, top, right, bottom)}, taskbar excluded."""
+    u32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
+    u32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(MONITORINFOEXW)]
+    proc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ctypes.POINTER(wt.RECT), wt.LPARAM)
+    areas = {}
+
+    def each(monitor, _dc, _rect, _data):
+        info = MONITORINFOEXW()
+        info.cbSize = ctypes.sizeof(info)
+        if u32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            number = re.search(r"DISPLAY(\d+)", info.szDevice)
+            if number:
+                r = info.rcWork
+                areas[int(number.group(1))] = (r.left, r.top, r.right, r.bottom)
+        return True
+
+    u32.EnumDisplayMonitors.argtypes = [wt.HDC, ctypes.c_void_p, proc, wt.LPARAM]
+    u32.EnumDisplayMonitors(None, None, proc(each), 0)
+    log(f"screens: {areas}")
+    return areas
 
 
 class Api:
@@ -250,6 +280,8 @@ class App:
             "Morphious", url=str(UI), js_api=Api(self), width=geo["w"], height=geo["h"], x=geo.get("x"),
             y=geo.get("y"), min_size=(380, 440), hidden=True, background_color="#262624", text_select=True)
         self.maximize_next = bool(geo.get("max"))
+        self.place = placement.read(WORKSPACE / "settings.json")
+        self.placed = False
         ev = self.window.events
         ev.closing += self.on_closing
         ev.minimized += lambda: self.report()
@@ -308,6 +340,8 @@ class App:
         for m in backlog:
             self.to_page(m)
         self.send({"t": "ready", "hwnd": self.hwnd or 0, "pid": os.getpid()})
+        if self.place["chat_open_at_start"]:
+            threading.Thread(target=self.show, daemon=True).start()
 
     # ---------------------------------------------------------------- the window
     def native_setup(self):
@@ -385,6 +419,9 @@ class App:
         if not self.visible:
             self.window.show()
             self.visible = True
+            if not self.placed:                        # first time since start: go to the chosen screen
+                self.placed = True
+                self.move_to_screen()
             if self.maximize_next:
                 self.maximize_next = False
                 self.window.maximize()
@@ -392,6 +429,19 @@ class App:
             self.window.restore()
         self.focus()
         self.report()
+
+    def move_to_screen(self):
+        try:
+            target = placement.rect(work_areas(), self.place["chat_screen"], self.place["chat_layout"])
+            if not target or not self.hwnd:
+                return
+            x, y, w, h, maximize = target
+            self.window.restore()
+            flags = 0x0004 | 0x0010                    # keep z-order, don't activate
+            u32.SetWindowPos(wt.HWND(self.hwnd), None, x, y, w, h, flags)
+            self.maximize_next = maximize
+        except Exception as e:
+            log(f"couldn't move to screen {self.place['chat_screen']}: {e!r}")
 
     def hide(self):
         if not self.visible:
