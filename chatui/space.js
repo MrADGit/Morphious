@@ -1,5 +1,4 @@
-// The voice view's sky: galaxy clouds drawn once; then dust and a stream of sparks that follows what the orb is
-// doing. Plain 2D canvas, 30 frames a second, nothing drawn while the window is minimized.
+// The voice view's sky: galaxy, nebulae and stars drawn once; then dust, twinkling and shooting stars, and a stream of sparks that follows what the orb is doing. Plain 2D canvas, 30 frames a second, nothing drawn while the window is minimized.
 (() => {
   const canvas = document.getElementById("space");
   const stage = document.getElementById("orbstage");
@@ -12,7 +11,8 @@
     idle: [0.05, 0.45, 1.0, 0], listening: [0.16, 0.9, 0.94, -1], thinking: [0.55, 0.75, 0.8, 0],
     speaking: [0.22, 1.0, 1.06, 1], connecting: [0.3, 0.6, 1, 0], error: [0.03, 0.4, 1, 0], disabled: [0.01, 0.2, 1, 0],
   };
-  let w = 0, h = 0, last = 0, speed = 0.05, light = 0.45, pull = 1, level = 0, flow = 0;
+  let w = 0, h = 0, last = 0, speed = 0.05, light = 0.45, pull = 1, level = 0, flow = 0, time = 0;
+  let twinkle = [], shooting = null, nextShot = 3;
   const rnd = (a, b) => a + Math.random() * (b - a);
   const dust = Array.from({ length: DUST }, () => ({
     a: rnd(0, TAU), r: rnd(0.72, 1.7), tilt: rnd(-0.045, 0.045), size: rnd(0.6, 2.2), v: rnd(0.6, 1.4),
@@ -32,13 +32,14 @@
     sky.width = w; sky.height = h;
     const c = sky.getContext("2d"), big = Math.max(w, h), small = Math.min(w, h);
     const bell = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
+    const star = (x, y, size, alpha, color) => { c.globalAlpha = alpha; c.fillStyle = color; c.fillRect(x, y, size, size); };
     c.fillStyle = "#04040a"; c.fillRect(0, 0, w, h);
     glow(c, w * 0.16, h * 0.22, big * 0.38, "rgba(99,28,239,.22)");
     glow(c, w * 0.86, h * 0.78, big * 0.42, "rgba(69,4,87,.55)");
     glow(c, w * 0.80, h * 0.12, big * 0.24, "rgba(30,64,175,.22)");
     glow(c, w * 0.12, h * 0.85, big * 0.24, "rgba(13,116,144,.14)");
 
-    // the galaxy: a diagonal band of clouds and dark lanes
+    // the galaxy: a diagonal band of clouds, dark lanes and thousands of faint stars
     const onBand = (spread) => {
       const t = rnd(-0.1, 1.1), off = bell() * small * spread;
       return [t * w + off * 0.35, h * (0.92 - 0.84 * t) + off];
@@ -52,6 +53,16 @@
       const [x, y] = onBand(0.1);
       glow(c, x, y, rnd(0.02, 0.07) * small, "rgba(2,2,8,.38)");
     }
+    c.globalAlpha = 1;
+    for (let i = 0; i < (w * h) / 450; i++) {
+      const [x, y] = onBand(0.3);
+      star(x, y, 1, rnd(0.08, 0.55), "#e8e0ff");
+    }
+    for (let i = 0; i < (w * h) / 1300; i++) {
+      star(rnd(0, w), rnd(0, h), Math.random() < 0.05 ? 2 : 1, rnd(0.15, 0.85), ["#dcd6ff", "#ffffff", "#bae6fd", "#fbcfe8"][i % 4]);
+    }
+    c.globalAlpha = 1;
+    twinkle = Array.from({ length: 70 }, () => ({ x: rnd(0, w), y: rnd(0, h), s: rnd(0.7, 1.8), f: rnd(0.8, 2.6), o: rnd(0, TAU) }));
   }
 
   function draw(now) {
@@ -64,7 +75,7 @@
     const k = Math.min(1, dt * 3);                           // ease between moods
     speed += (mood[0] - speed) * k; light += (mood[1] - light) * k; pull += (mood[2] - pull) * k;
     level += (((orb && parseFloat(orb.style.getPropertyValue("--orb-level"))) || 0) - level) * Math.min(1, dt * 10);
-    flow += (mood[3] - flow) * k;
+    flow += (mood[3] - flow) * k; time += dt;
 
     const cx = w / 2, cy = h * 0.46, R = (stage.dataset.size ? +stage.dataset.size : Math.min(w, h) * 0.7) * 0.34;
     ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
@@ -72,6 +83,22 @@
     ctx.globalCompositeOperation = "lighter";
     glow(ctx, cx, cy, R * (2.0 + level * 0.7), `rgba(99,28,239,${0.20 + light * 0.10 + level * 0.18})`);
 
+    ctx.fillStyle = "#fff";
+    for (const t of twinkle) {
+      ctx.globalAlpha = 0.1 + 0.7 * Math.max(0, Math.sin(time * t.f + t.o)) ** 3;
+      ctx.fillRect(t.x, t.y, t.s, t.s);
+    }
+    nextShot -= dt;                                          // a shooting star now and then
+    if (!shooting && nextShot <= 0) shooting = { x: rnd(w * 0.1, w * 0.9), y: rnd(0, h * 0.35), vx: rnd(350, 700) * (Math.random() < 0.5 ? -1 : 1), vy: rnd(150, 300), age: 0 };
+    if (shooting) {
+      const m = shooting; m.age += dt;
+      const x = m.x + m.vx * m.age, y = m.y + m.vy * m.age, tx = x - m.vx * 0.18, ty = y - m.vy * 0.18;
+      const g = ctx.createLinearGradient(x, y, tx, ty);
+      g.addColorStop(0, "rgba(255,255,255,.9)"); g.addColorStop(1, "rgba(139,92,246,0)");
+      ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, m.age / 0.9) * Math.PI));
+      ctx.strokeStyle = g; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke();
+      if (m.age > 0.9) { shooting = null; nextShot = rnd(3, 8); }
+    }
     const strength = Math.min(1, Math.abs(flow));            // sparks: out while he talks, in while he listens
     if (strength > 0.02) {
       ctx.strokeStyle = "#a78bfa";
