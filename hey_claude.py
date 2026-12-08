@@ -1453,17 +1453,34 @@ class Voice:
     def stop(self):
         if self._stop:
             self._stop.set()
+        self._started(interrupted=True)            # cut off before any sound: still show the reply's text
         if self._thread:
             self._thread.join(timeout=2)
 
     ends_at = 0.0                  # when the current reply will finish playing (set on its last sentence)
 
-    def speak(self, text: str):
-        """Start speaking in the background; returns immediately."""
+    _on_start = None
+    _start_lock = threading.Lock()
+
+    def _started(self, interrupted=False):
+        """Run speak()'s on_start, once."""
+        with self._start_lock:
+            fn, self._on_start = self._on_start, None
+        if fn:
+            try:
+                fn(interrupted)
+            except Exception as e:
+                log(f"Showing the reply failed: {e!r}")
+
+    def speak(self, text: str, on_start=None):
+        """Start speaking in the background; returns immediately.
+        on_start(interrupted) runs when the sound begins, so the text can appear together with it."""
         self.stop()
+        self._on_start = on_start
         self.ends_at = 0.0
         text = (text or "").strip()
         if not text:
+            self._started()
             return
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, args=(text, self._stop), daemon=True)
@@ -1476,6 +1493,12 @@ class Voice:
             self._thread.join()
 
     def _run(self, text, stop):
+        try:
+            self._run_voice(text, stop)
+        finally:
+            self._started(interrupted=stop.is_set())    # if no sound ever began, don't lose the text
+
+    def _run_voice(self, text, stop):
         if self.kokoro:
             try:
                 self._run_kokoro(text, stop)
@@ -1484,6 +1507,7 @@ class Voice:
                 log(f"Kokoro failed ({e!r}); falling back to Windows voice.")
         if stop.is_set():
             return
+        self._started()
         env = dict(os.environ, HC_SAY=text[:4000])
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                         "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak($env:HC_SAY)"],
@@ -1522,6 +1546,8 @@ class Voice:
             # All padding is the inaudible keep-alive tone (see KEEPALIVE_HZ), never digital zeros.
             lead = VOICE_LEAD_S if was_awake else VOICE_COLD_LEAD_S
             under += bool(out.write(self._pad(lead, sr)))
+            if not stop.is_set():
+                self._started()
             item = first
             n = 0
             while item is not None and not stop.is_set():
@@ -3659,6 +3685,8 @@ class Listener:
                         break
             elif ev.get("k") != "draft":               # the live text isn't a step (the reply replaces it)
                 steps.append(dict(ev))
+            elif not ctx["typed"]:                     # spoken command: the text appears with the voice
+                return
             self.ui.chat_event(ev)
         try:
             reply = ctx["session"].ask(prompt, progress, stop=self.stop_event, on_event=on_event)
@@ -3838,8 +3866,8 @@ class Listener:
         label = MODEL_LABEL.get(handler) if handler in MODEL_LABEL else None
         self.chatlog.append("assistant", text, handler=handler, source=source, skill=skill_name, steps=steps or None,
                             label=label)
-        self.ui.chat_add({"role": "assistant", "text": text, "handler": handler, "source": source,
-                          "skill": skill_name, "steps": steps, "label": label, "t": time.time()})
+        message = {"role": "assistant", "text": text, "handler": handler, "source": source,
+                   "skill": skill_name, "steps": steps, "label": label, "t": time.time()}
 
         spoken, shown, keep, silent = parse_reply(reply)
         ok = not spoken.startswith(("Sorry", "Claude Code isn't"))
@@ -3851,15 +3879,25 @@ class Listener:
         if quiet_mic:
             self.flush()                               # drop whatever the mic heard while it was thinking
         rotate = session is not None and session.turns >= MAX_TURNS
+
+        def with_voice(state, title):
+            """The chat message and the pill, shown when the voice starts."""
+            def show(interrupted):
+                self.ui.chat_add(message)
+                if not interrupted:
+                    self.ui.show(state, title, shown)
+            return show
+
+        if not (spoken and (speak_typed or not (typed or (silent and ok)))):
+            self.ui.chat_add(message)                  # nothing will be spoken: show it now
         if speak_typed and spoken:                     # typed, but asked to hear it: speak, no open mic after
             log("  Typed prompt asked to hear the reply: speaking it.")
-            self.ui.show("ask" if asked else ("done" if ok else "error"),
-                         "Question" if asked else ("Done" if ok else "Couldn't do that"), shown)
             self.after_speech = ("typed", keep or asked, shown)
             self.barge_ring.clear(); self.barge_next = time.time() + BARGE_EVERY_S
             self.speaking = True
             self.ui.speaking(True)
-            self.voice.speak(spoken)
+            self.voice.speak(spoken, with_voice("ask" if asked else ("done" if ok else "error"),
+                                                "Question" if asked else ("Done" if ok else "Couldn't do that")))
         elif typed:                                    # text only: no voice, no open mic
             self.voice.cool()
             if silent and ok:
@@ -3872,17 +3910,16 @@ class Listener:
             self.voice.cool()
             self.ui.show("done", "Done", shown, hide_after=2.5)
         else:
-            if asked:
-                self.ui.show("ask", "Question", shown)
-            else:
-                self.ui.show("done" if ok else "error", "Done" if ok else "Couldn't do that", shown)
             # Talk in the background: the main loop keeps running so "Hey Claude" can interrupt.
             # The pill stays up until the voice finishes (see finish_speaking), then lingers.
             self.after_speech = ("ask", handler, shown) if asked else ("done", keep, shown)
             self.barge_ring.clear(); self.barge_next = time.time() + BARGE_EVERY_S
             self.speaking = True
             self.ui.speaking(True)
-            self.voice.speak(spoken)
+            if asked:
+                self.voice.speak(spoken, with_voice("ask", "Question"))
+            else:
+                self.voice.speak(spoken, with_voice("done" if ok else "error", "Done" if ok else "Couldn't do that"))
         self.last_activity = time.time()
         if rotate:
             self.rotate(handler, f"{MAX_TURNS} commands")

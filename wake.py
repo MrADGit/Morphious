@@ -11,8 +11,8 @@ def say_as(text: str) -> str:
 
 # An invented name gets spelled many ways by speech recognition: Morpheus, Morfeus, Morphius, "more fious"...
 _FULL = r"(?:mor(?:e[\s-]?)?(?:ph|f)(?:ee|ia|io|e|i|y)?[\s-]?(?:ou|o|u)?s)"
-# the full name, or the nickname "Morph"
-_NAME = r"(?:" + _FULL + r"|mor(?:ph|ff?))"
+# the full name, or the nickname "Morph" (the recognizer sometimes drops the "ph": "Mor")
+_NAME = r"(?:" + _FULL + r"|mor(?:ph|ff?)?)"
 
 WAKE = re.compile(r"\b(?:hey|hi|hay|heh|okay|ok)[\s,.!-]*" + _NAME + r"\b[\s,.!?-]*", re.IGNORECASE)
 
