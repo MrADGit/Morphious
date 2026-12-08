@@ -1563,9 +1563,24 @@ class Voice:
             log(f"Voice playback: {under} buffer underrun(s), {waited * 0.05:.2f}s waiting for speech to be made.")
 
 
+CHIME_RATE = 44100
+
+
+def chime_tone() -> np.ndarray:
+    """Two soft rising notes. (The Windows alert sound used before sounded like an error.)"""
+    def note(freq, seconds):
+        t = np.arange(int(CHIME_RATE * seconds)) / CHIME_RATE
+        fade_in = np.minimum(1.0, t / 0.01)
+        fade_out = np.linspace(1.0, 0.0, len(t)) ** 2
+        return 0.15 * np.sin(2 * np.pi * freq * t) * fade_in * fade_out
+    return np.concatenate([note(660, 0.09), note(990, 0.14)]).astype(np.float32)
+
+
 def chime():
-    import winsound
-    winsound.MessageBeep(winsound.MB_ICONASTERISK)
+    try:
+        sd.play(chime_tone(), CHIME_RATE)          # returns at once
+    except Exception as e:
+        log(f"Chime failed: {e!r}")
 
 
 # ================================================================= Claude Code sessions
