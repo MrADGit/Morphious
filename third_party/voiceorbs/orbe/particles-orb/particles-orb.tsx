@@ -14,7 +14,7 @@ import {
 import { mixRgb, rgba, type Rgb } from '../../lib/orb-color';
 import { useOrbAnimator, type OrbFrame } from '../../lib/use-orb-animator';
 
-const PARTICLE_COUNT = 720;
+const PARTICLE_COUNT = 1800; // Morphious: more dots for a planet-sized orb (was 720)
 const TWO_PI = Math.PI * 2;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 const TIME_OFFSET = 1.7;
@@ -135,14 +135,14 @@ export const ParticlesOrb = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25); // Morphious: easier on older graphics cards
     canvas.width = size * dpr;
     canvas.height = size * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const center = size / 2;
     const smallness = Math.min(1, size / 140);
-    const dotScale = 0.55 + 0.45 * smallness;
+    const dotScale = (0.55 + 0.45 * smallness) * Math.max(1, size / 330); // Morphious: dots grow with the orb
     const alphaScale = smallness * smallness;
     const baseRadius = center * 0.62;
     const n = PARTICLE_COUNT;

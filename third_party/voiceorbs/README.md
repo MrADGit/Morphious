@@ -1,5 +1,6 @@
 Particles Orb from VoiceOrbs by Alexis Munoz, MIT license (see LICENSE).
-Source: https://github.com/amunozdev/voiceorbs (commit 8b27999). Files copied unchanged.
+Source: https://github.com/amunozdev/voiceorbs (commit 8b27999). Files copied unchanged, except three lines marked
+"Morphious" in `orbe/particles-orb/particles-orb.tsx` (more and bigger dots, lower resolution cap).
 
 `morph-orb.tsx` is Morphious's own wrapper. Rebuild `chatui/orb.js` after changing it:
 

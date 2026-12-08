@@ -276,3 +276,19 @@ html[data-theme="dark"] {
 #main.clock-open #orbstage { display: none; }
 #composer { border-radius: 26px; }
 @media (max-height: 640px) { #orbstage { height: 140px; } #orbstage > div { transform: scale(.6); } }
+
+/* ---------------------------------------------------------------- voice view: sky, planet, subtitles */
+#space, #subs { display: none; }
+#app.voice #space { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+#app.voice #side, #app.voice #scroll, #app.voice #bottom, #app.voice #jump, #app.voice #viewing,
+#app.voice #banner, #app.voice header .ib, #app.voice #usage { display: none !important; }
+#app.voice header { position: relative; z-index: 2; padding: 18px 22px; }
+#app.voice #orbstage { position: absolute; left: 0; right: 0; top: 46%; height: 0; overflow: visible; }
+#app.voice #orbstage > div { flex: none; transform: none; }
+#app.voice #subs { display: block; position: absolute; z-index: 2; left: 8%; right: 8%; bottom: 5%; text-align: center;
+  font: 300 clamp(18px, 2.4vw, 34px)/1.45 var(--ui-font); color: #f4f1ff; text-shadow: 0 2px 14px #000, 0 0 4px #000;
+  max-height: 4.4em; overflow: hidden; pointer-events: none; }
+#app.voice #subs[data-who="you"] { color: #a99fd0; font-size: clamp(15px, 1.6vw, 22px); }
+#app.voice #main.clock-open #subs { display: none; }
+#app.voice #main.clock-open header .ib { display: inline-flex !important; }
+#app.voice #clockp { position: relative; z-index: 2; }

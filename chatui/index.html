@@ -7,13 +7,14 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div id="app">
+<div id="app" class="voice">
   <aside id="side">
     <div class="sidehead"><span>Chats</span>
       <button class="ib" id="side-close" title="Close"><svg><use href="#i-x"/></svg></button></div>
     <div id="chats"></div>
   </aside>
   <section id="main">
+    <canvas id="space"></canvas>
     <header>
       <button class="ib" id="btn-side" title="Previous chats"><svg><use href="#i-side"/></svg></button>
       <div id="title"><div class="name">Morphious</div><div id="status"><i class="dot"></i><span>Ready</span></div></div>
@@ -25,6 +26,7 @@
     <div id="banner"><span></span><button></button></div>
     <div id="viewing"><span></span><button id="view-continue">Continue this chat</button><button id="view-back">Back to current chat</button></div>
     <div id="orbstage"></div>
+    <div id="subs" aria-live="polite"></div>
     <div id="scroll"><div id="thread"></div></div>
     <button id="jump" title="Jump to latest"><svg><use href="#i-down"/></svg></button>
     <div id="bottom"><div id="composer-wrap">
@@ -110,5 +112,7 @@
 <script src="md.js"></script>
 <script src="app.js"></script>
 <script src="clock.js"></script>
+<script src="space.js"></script>
+<script src="voice.js"></script>
 </body>
 </html>

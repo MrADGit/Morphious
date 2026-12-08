@@ -1459,6 +1459,7 @@ class Voice:
 
     ends_at = 0.0                  # when the current reply will finish playing (set on its last sentence)
 
+    on_sentence = None             # called with each sentence as it starts playing
     _on_start = None
     _start_lock = threading.Lock()
 
@@ -1553,6 +1554,11 @@ class Voice:
             while item is not None and not stop.is_set():
                 audio = item[0]
                 n += 1
+                if self.on_sentence and n <= len(sentences):    # subtitles follow the voice
+                    try:
+                        self.on_sentence(sentences[n - 1])
+                    except Exception as e:
+                        log(f"Subtitle failed: {e!r}")
                 if n == len(sentences):        # the last sentence: when will it be heard ending?
                     lat = float(getattr(out, "latency", 0.0) or 0.0)
                     self.ends_at = time.time() + len(audio) / sr + lat + VOICE_TAIL_S
@@ -2279,6 +2285,8 @@ class Listener:
         from chatlog import ChatLog
         from skills import SkillBook
         self.voice, self.ui = voice, overlay
+        if voice is not None:
+            voice.on_sentence = getattr(overlay, "caption", None)
         # Whisper models (Speech): GPU large-v3-turbo when plugged in, CPU small.en otherwise.
         # speech.fast() spots the wake word; speech.main() transcribes commands.
         self.speech = speech or Speech(model, fast_model)

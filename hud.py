@@ -378,6 +378,10 @@ class Hud:
     def chat_add(self, msg: dict):
         self.q.put(("add", dict(msg)))
 
+    def caption(self, text: str):
+        """The sentence being spoken, for the voice view's subtitles."""
+        self.q.put(("caption", text))
+
     def chat_reset(self, manual=False):
         self.q.put(("reset", manual))
 
@@ -1984,6 +1988,9 @@ class Hud:
         elif kind == "web_visible":
             if self.mode != "chat":
                 self.chat_open = bool(msg[1])
+        elif kind == "caption":
+            if web:
+                web.send({"t": "caption", "text": msg[1]})
         elif kind == "speaking":
             if web:
                 web.send({"t": "speaking", "on": msg[1]})
