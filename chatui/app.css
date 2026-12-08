@@ -266,3 +266,13 @@ details[open] > summary .chev { transform: rotate(90deg); }
 #sw-laps { flex: 1; overflow-y: auto; margin-top: 22px; }
 .lap { display: flex; gap: 12px; padding: 7px 4px; border-bottom: 1px solid var(--border); font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .lap .n { flex: 1; color: var(--text2); } .lap .d { color: var(--muted); }
+
+/* ---------------------------------------------------------------- Morphious look */
+html[data-theme="dark"] {
+  --bg: #07070d; --side: #0b0b14; --panel: #12121e; --panel2: #1b1b2b; --bubble: #17132b;
+  --border: #23233a; --border2: #31314d; --code-bg: #0d0d17;
+}
+#orbstage { flex: none; display: flex; justify-content: center; align-items: center; height: 232px; }
+#main.clock-open #orbstage { display: none; }
+#composer { border-radius: 26px; }
+@media (max-height: 640px) { #orbstage { height: 140px; } #orbstage > div { transform: scale(.6); } }

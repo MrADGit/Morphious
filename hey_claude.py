@@ -503,7 +503,7 @@ def chat_theme() -> dict:
     mode = s["chat_theme"]
     dark = (not windows_light_theme()) if mode == "system" else mode == "dark"
     return {"mode": mode, "dark": dark, "accent": s["chat_accent"], "font": s["chat_font"],
-            "font_size": int(s["chat_font_size"]), "bg": "#262624" if dark else "#faf9f5"}
+            "font_size": int(s["chat_font_size"]), "bg": "#07070d" if dark else "#faf9f5"}
 
 
 def usage_fractions() -> dict:

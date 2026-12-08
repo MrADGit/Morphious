@@ -262,6 +262,15 @@
   }
 
   // ================================================================== status / header
+  function orbState(s) {
+    if (!S.net) return "error";
+    if (s === "listen") return "listening";
+    if (S.speaking) return "speaking";
+    if (s === "think" || s === "act") return "thinking";
+    if (s === "error") return "error";
+    if (S.mic && S.mic !== "on battery") return "disabled";
+    return "idle";
+  }
   function setStatus(st) {
     S.status = st || { state: "done" };
     const s = S.status.state;
@@ -299,6 +308,7 @@
     if (S.speaking && s !== "listen") { box.className = "speak"; label = "Speaking"; }   // early listening shows as listening
     if (!S.net) { box.className = "off"; label = "Offline"; }
     txt.textContent = label;
+    if (window.ORB) ORB.set(orbState(s));
     updateSend();
   }
 
@@ -332,7 +342,8 @@
     const r = document.documentElement;
     r.dataset.theme = t.dark ? "dark" : "light";
     r.dataset.font = t.font === "sans" ? "sans" : "serif";
-    if (t.accent) r.style.setProperty("--accent", t.accent);
+    // "#d97757" is the old orange default, saved in existing settings: show Morphious purple instead
+    if (t.accent) r.style.setProperty("--accent", t.accent.toLowerCase() === "#d97757" ? "#7c4dff" : t.accent);
     if (t.font_size) r.style.setProperty("--fs", t.font_size + "px");
     S.theme = t;
   }

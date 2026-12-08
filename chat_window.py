@@ -278,7 +278,7 @@ class App:
         geo = self.load_geometry()
         self.window = webview.create_window(
             "Morphious", url=str(UI), js_api=Api(self), width=geo["w"], height=geo["h"], x=geo.get("x"),
-            y=geo.get("y"), min_size=(380, 440), hidden=True, background_color="#262624", text_select=True)
+            y=geo.get("y"), min_size=(380, 440), hidden=True, background_color="#07070d", text_select=True)
         self.maximize_next = bool(geo.get("max"))
         self.place = placement.read(WORKSPACE / "settings.json")
         self.placed = False
@@ -380,7 +380,7 @@ class App:
         try:
             v = ctypes.c_int(1 if dark else 0)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(self.hwnd), 20, ctypes.byref(v), 4)
-            bg = (self.theme.get("bg") or ("#262624" if dark else "#faf9f5")).lstrip("#")
+            bg = (self.theme.get("bg") or ("#07070d" if dark else "#faf9f5")).lstrip("#")
             r, g, b = int(bg[0:2], 16), int(bg[2:4], 16), int(bg[4:6], 16)
             cap = ctypes.c_int(r | (g << 8) | (b << 16))                 # caption color (Windows 11)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(self.hwnd), 35, ctypes.byref(cap), 4)
