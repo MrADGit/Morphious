@@ -1,5 +1,5 @@
 // The voice view's sky: soft nebulae painted once, spiral galaxies and black holes drawn once and then slowly
-// turned, and dust and sparks that follow what the orb is doing. Plain 2D canvas, 30 frames a second, nothing
+// turned; they and the glow behind the orb follow what the orb is doing. Plain 2D canvas, 30 frames a second, nothing
 // drawn while the window is minimized.
 (() => {
   const canvas = document.getElementById("space");
@@ -8,21 +8,15 @@
   const ctx = canvas.getContext("2d", { alpha: false });
   const sky = document.createElement("canvas");
   const TAU = Math.PI * 2, FRAME = 1000 / 30;
-  // per orb state: speed, brightness, dust pull (<1 = drawn in), sparks (+ out, - in)
+  // per orb state: turning speed, glow brightness
   const MOOD = {
-    idle: [0.05, 0.45, 1.0, 0], listening: [0.16, 0.9, 0.94, -1], thinking: [0.55, 0.75, 0.8, 0],
-    speaking: [0.22, 1.0, 1.06, 1], connecting: [0.3, 0.6, 1, 0], error: [0.03, 0.4, 1, 0], disabled: [0.01, 0.2, 1, 0],
+    idle: [0.05, 0.45], listening: [0.16, 0.9], thinking: [0.55, 0.75],
+    speaking: [0.22, 1.0], connecting: [0.3, 0.6], error: [0.03, 0.4], disabled: [0.01, 0.2],
   };
-  let w = 0, h = 0, last = 0, speed = 0.05, light = 0.45, pull = 1, level = 0, flow = 0, spin = 0;
+  let w = 0, h = 0, last = 0, speed = 0.05, light = 0.45, level = 0, spin = 0;
   let galaxies = [], holes = [];
   const rnd = (a, b) => a + Math.random() * (b - a);
   const bell = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
-  const dust = Array.from({ length: 260 }, () => ({
-    a: rnd(0, TAU), r: rnd(0.75, 1.65), tilt: rnd(-0.04, 0.04), size: rnd(0.5, 1.5), v: rnd(0.6, 1.4),
-    color: Math.random() < 0.7 ? "#8b6cf0" : "#c26ad9",
-  }));
-  const sparks = Array.from({ length: 110 }, () => ({ a: rnd(0, TAU), p: Math.random(), v: rnd(0.6, 1.4), size: rnd(0.6, 1.6) }));
-
   function glow(c, x, y, r, color) {
     const g = c.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, color); g.addColorStop(1, "rgba(0,0,0,0)");
@@ -124,8 +118,7 @@
     const orb = stage.firstElementChild;
     const mood = MOOD[(orb && orb.dataset.state) || "idle"] || MOOD.idle;
     const k = Math.min(1, dt * 3);                           // ease between moods
-    speed += (mood[0] - speed) * k; light += (mood[1] - light) * k; pull += (mood[2] - pull) * k;
-    flow += (mood[3] - flow) * k;
+    speed += (mood[0] - speed) * k; light += (mood[1] - light) * k;
     level += (((orb && parseFloat(orb.style.getPropertyValue("--orb-level"))) || 0) - level) * Math.min(1, dt * 10);
     spin = 1 + speed * 3;                                    // everything turns faster while he is busy
 
@@ -143,27 +136,6 @@
     ctx.globalAlpha = 1;
     glow(ctx, cx, cy, R * (2.0 + level * 0.7), `rgba(99,28,239,${0.20 + light * 0.10 + level * 0.18})`);
 
-    const strength = Math.min(1, Math.abs(flow));            // sparks: out while he talks, in while he listens
-    if (strength > 0.02) {
-      ctx.fillStyle = "#a78bfa";
-      for (const p of sparks) {
-        p.p = (p.p + dt * p.v * (0.22 + level * 0.4) * Math.sign(flow) + 1) % 1;
-        const r = R * (1.05 + p.p * 1.3);
-        ctx.globalAlpha = Math.sin(p.p * Math.PI) * strength * (0.3 + level * 0.5);
-        ctx.beginPath(); ctx.arc(cx + Math.cos(p.a) * r, cy + Math.sin(p.a) * r, p.size, 0, TAU); ctx.fill();
-      }
-    }
-    for (const d of dust) {                                  // dust on a tilted ring around the orb
-      d.a = (d.a + dt * speed * d.v) % TAU;
-      const r = R * d.r * pull * (1 + level * 0.12);
-      const x = cx + Math.cos(d.a) * r * 1.35;
-      const y = cy + Math.sin(d.a) * r * 0.38 + Math.cos(d.a) * r * 0.22 + d.tilt * R * 4;
-      const behind = Math.sin(d.a) < 0;
-      if (behind && Math.hypot(x - cx, y - cy) < R) continue;  // hidden behind the orb
-      ctx.globalAlpha = Math.min(1, light * (behind ? 0.3 : 0.7) * (0.7 + level));
-      ctx.fillStyle = d.color;
-      ctx.beginPath(); ctx.arc(x, y, d.size, 0, TAU); ctx.fill();
-    }
   }
   paintSky();
   requestAnimationFrame(draw);
