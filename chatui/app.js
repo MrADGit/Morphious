@@ -181,7 +181,7 @@
     thread.innerHTML = "";
     if (!list.length) {
       thread.appendChild(el("div", "", `<div id="empty"><div class="big"><span class="spark">${icon("spark")}</span> How can I help?</div>` +
-        `<div>Say “Hey Claude”, or type below. Drop files here to share them.</div></div>`));
+        `<div>Say “Hey Morphious”, or type below. Drop files here to share them.</div></div>`));
     }
     list.forEach((m, i) => thread.appendChild(msgEl(m, i, list)));
     if (S.live && !S.viewing) thread.appendChild(S.live.el);
@@ -452,8 +452,8 @@
       if (S.paths.conv) mi(m, "Open conversation logs", () => call("open_path", S.paths.conv));
       if (S.paths.settings) mi(m, "Open settings file", () => call("open_path", S.paths.settings));
       sep(m);
-      danger(m, "Restart Hey Claude", "restart");
-      danger(m, "Shut down Hey Claude", "shutdown");
+      danger(m, "Restart Morphious", "restart");
+      danger(m, "Shut down Morphious", "shutdown");
     });
   }
   // Restarts / quits the program (never the computer): the first click arms it, a second within 4 s confirms.

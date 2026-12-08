@@ -247,7 +247,7 @@ class App:
         self.hwnd, self.prev_fg, self.visible, self.theme = None, None, False, {}
         geo = self.load_geometry()
         self.window = webview.create_window(
-            "Hey Claude", url=str(UI), js_api=Api(self), width=geo["w"], height=geo["h"], x=geo.get("x"),
+            "Morphious", url=str(UI), js_api=Api(self), width=geo["w"], height=geo["h"], x=geo.get("x"),
             y=geo.get("y"), min_size=(380, 440), hidden=True, background_color="#262624", text_select=True)
         self.maximize_next = bool(geo.get("max"))
         ev = self.window.events

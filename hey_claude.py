@@ -300,7 +300,7 @@ def fix_command(text: str) -> str:
     return text
 
 # The wake word patterns live in wake.py (tested in tests/test_wake.py).
-from wake import NEAR_WAKE_RE, WAKE, say_as
+from wake import NEAR_WAKE_RE, WAKE, say_as, written_as
 
 # ---- Claude sessions
 CLAUDE_TIMEOUT_S = 180
@@ -2724,7 +2724,7 @@ class Listener:
             "nospeech": max((s.no_speech_prob for s in segs), default=1.0),
             "comp": max((s.compression_ratio for s in segs), default=0.0),
         }
-        return " ".join(s.text.strip() for s in segs).strip()
+        return written_as(" ".join(s.text.strip() for s in segs).strip())
 
     def speech_snr(self, voice) -> float:
         """How far the voice stands out above the room's background noise, in dB.

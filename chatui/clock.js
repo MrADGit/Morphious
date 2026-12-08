@@ -111,7 +111,7 @@
   function renderTimers(s) {
     const list = $("#c-timers");
     const ts = s.timers.slice().sort((a, b) => (a.created || 0) - (b.created || 0));
-    if (!ts.length) { list.innerHTML = empty("No timers", "Pick one below, or say<br>“Hey Claude, set a timer for 10 minutes”."); return; }
+    if (!ts.length) { list.innerHTML = empty("No timers", "Pick one below, or say<br>“Hey Morphious, set a timer for 10 minutes”."); return; }
     list.innerHTML = ts.map((t) => {
       const name = t.label || "Timer · " + fmtDur(t.duration);
       const paused = t.ends == null;
@@ -127,7 +127,7 @@
   function renderAlarms(s) {
     const list = $("#c-alarms");
     const as = s.alarms.slice().sort((a, b) => a.hour * 60 + a.minute - (b.hour * 60 + b.minute));
-    if (!as.length) { list.innerHTML = empty("No alarms", "Add one below, or say<br>“Hey Claude, wake me up at 7”."); return; }
+    if (!as.length) { list.innerHTML = empty("No alarms", "Add one below, or say<br>“Hey Morphious, wake me up at 7”."); return; }
     list.innerHTML = as.map((a) => {
       let when = a.when;
       if (a.snoozed && a.enabled) when = "Snoozed until " + clockTime(a.snoozed);
