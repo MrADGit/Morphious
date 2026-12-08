@@ -148,6 +148,7 @@ DEFAULT_SETTINGS = {
     "voice": "bm_lewis",
     "voice_speed": 1.0,
     "voice_pitch": 0.92,           # below 1 = deeper, above 1 = higher
+    "voice_effect": "shimmer",     # "shimmer" = crisp computer touch, "none" = plain voice
     "hud_seconds_after_reply": 10,
     "answer_window_seconds": 8,
     "pause_allowed_seconds": 1.4,
@@ -219,6 +220,8 @@ class Settings:
                 d[key] = min(hi, max(lo, float(raw.get(key, d[key]))))
             except (TypeError, ValueError):
                 pass
+        if str(raw.get("voice_effect", "")).lower() in ("shimmer", "none"):
+            d["voice_effect"] = str(raw["voice_effect"]).lower()
         num("voice_speed", 0.7, 1.6); num("voice_pitch", 0.8, 1.2); num("hud_seconds_after_reply", 3, 120)
         num("answer_window_seconds", 3, 30); num("pause_allowed_seconds", 0.8, 4.0)
         num("listen_after_reply_seconds", 0, 10); num("listen_early_seconds", 0, 3)
@@ -301,6 +304,7 @@ def fix_command(text: str) -> str:
 
 # The wake word patterns live in wake.py (tested in tests/test_wake.py).
 from wake import NEAR_WAKE_RE, WAKE, say_as, written_as
+import voice_fx
 
 # ---- Claude sessions
 CLAUDE_TIMEOUT_S = 180
@@ -1351,10 +1355,14 @@ class Voice:
         # Pitch: make the speech a bit faster (or slower), then stretch it back. The sample rate stays the
         # same, so the speaker stream is untouched, and the talking speed stays at voice_speed.
         pitch = settings()["voice_pitch"]
-        audio, sr = self.kokoro.create(text, voice=voice, speed=settings()["voice_speed"] / pitch, lang=lang)
+        effect = settings()["voice_effect"] == "shimmer"
+        speed = settings()["voice_speed"] * (voice_fx.SPEED if effect else 1.0)
+        audio, sr = self.kokoro.create(text, voice=voice, speed=speed / pitch, lang=lang)
         if pitch != 1.0 and len(audio):
             n = int(round(len(audio) / pitch))
             audio = np.interp(np.arange(n) * pitch, np.arange(len(audio)), audio).astype(np.float32)
+        if effect:
+            audio = voice_fx.shimmer(audio, sr)
         return audio, sr
 
     # Speech runs on its own thread so the listener can keep hearing "Hey Claude" while it talks.
