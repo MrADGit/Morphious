@@ -1,5 +1,4 @@
-// The voice view's sky: galaxy, nebulae, stars and two far planets drawn once; then dust, a small moon,
-// twinkling and shooting stars, and a stream of sparks that follows what the orb is doing. Plain 2D canvas, 30 frames a second, nothing drawn while the window is minimized.
+// The voice view's sky: galaxy, nebulae and stars drawn once; then dust, twinkling and shooting stars, and a stream of sparks that follows what the orb is doing. Plain 2D canvas, 30 frames a second, nothing drawn while the window is minimized.
 (() => {
   const canvas = document.getElementById("space");
   const stage = document.getElementById("orbstage");
@@ -12,7 +11,7 @@
     idle: [0.05, 0.45, 1.0, 0], listening: [0.16, 0.9, 0.94, -1], thinking: [0.55, 0.75, 0.8, 0],
     speaking: [0.22, 1.0, 1.06, 1], connecting: [0.3, 0.6, 1, 0], error: [0.03, 0.4, 1, 0], disabled: [0.01, 0.2, 1, 0],
   };
-  let w = 0, h = 0, last = 0, speed = 0.05, light = 0.45, pull = 1, level = 0, flow = 0, moonA = 2.4, time = 0;
+  let w = 0, h = 0, last = 0, speed = 0.05, light = 0.45, pull = 1, level = 0, flow = 0, time = 0;
   let twinkle = [], shooting = null, nextShot = 3;
   const rnd = (a, b) => a + Math.random() * (b - a);
   const dust = Array.from({ length: DUST }, () => ({
@@ -27,38 +26,6 @@
     g.addColorStop(0, color); g.addColorStop(1, "rgba(0,0,0,0)");
     c.fillStyle = g; c.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  // a far planet: shaded ball, optional soft stripes, craters and ring
-  function planet(c, x, y, r, lit, dark, { stripes = false, craters = 0, ring = false } = {}) {
-    const ringHalf = (front) => {
-      c.save(); c.translate(x, y); c.rotate(-0.35);
-      for (const [k, width, alpha] of [[1.55, 0.16, 0.5], [1.85, 0.1, 0.32], [2.05, 0.04, 0.22]]) {
-        c.strokeStyle = `rgba(190,170,255,${alpha})`; c.lineWidth = r * width;
-        c.beginPath(); c.ellipse(0, 0, r * k, r * k * 0.3, 0, front ? 0 : Math.PI, front ? Math.PI : TAU); c.stroke();
-      }
-      c.restore();
-    };
-    if (ring) ringHalf(false);
-    glow(c, x, y, r * 1.7, "rgba(124,77,255,.16)");
-    const toX = Math.sign(w / 2 - x), toY = Math.sign(h / 2 - y);     // lit from the side facing the orb
-    const g = c.createRadialGradient(x + toX * r * 0.45, y + toY * r * 0.45, r * 0.1, x, y, r * 1.15);
-    g.addColorStop(0, lit); g.addColorStop(1, dark);
-    c.save(); c.beginPath(); c.arc(x, y, r, 0, TAU); c.fillStyle = g; c.fill(); c.clip();
-    if (stripes) {
-      for (let i = -5; i <= 5; i++) {
-        c.strokeStyle = i % 2 ? "rgba(255,255,255,.07)" : "rgba(0,0,0,.16)"; c.lineWidth = r * rnd(0.07, 0.15);
-        c.beginPath(); c.ellipse(x, y + i * r * 0.2 + r * 1.3, r * 1.9, r * 1.35, -0.35, Math.PI, TAU); c.stroke();
-      }
-    }
-    for (let i = 0; i < craters; i++) {
-      const a = rnd(0, TAU), d = Math.sqrt(Math.random()) * r * 0.85, cr = rnd(0.04, 0.17) * r;
-      const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d;
-      c.fillStyle = "rgba(0,0,0,.28)"; c.beginPath(); c.arc(px, py, cr, 0, TAU); c.fill();
-      c.strokeStyle = "rgba(255,255,255,.10)"; c.lineWidth = 1; c.beginPath(); c.arc(px, py, cr, 0, Math.PI); c.stroke();
-    }
-    c.restore();
-    if (ring) ringHalf(true);
-  }
-
   function paintSky() {
     w = canvas.width = canvas.clientWidth || 1;
     h = canvas.height = canvas.clientHeight || 1;
@@ -100,9 +67,6 @@
       c.globalAlpha = 0.5; c.fillStyle = "#fff"; c.fillRect(x - len, y, len * 2, 1); c.fillRect(x, y - len, 1, len * 2);
     }
     c.globalAlpha = 1;
-    planet(c, w * 0.86, h * 0.20, small * 0.075, "#8b6be8", "#120a2e", { stripes: true, ring: true });
-    planet(c, w * 0.10, h * 0.76, small * 0.052, "#8a93b8", "#0d0f1e", { craters: 16 });
-
     twinkle = Array.from({ length: 70 }, () => ({ x: rnd(0, w), y: rnd(0, h), s: rnd(0.7, 1.8), f: rnd(0.8, 2.6), o: rnd(0, TAU) }));
   }
 
@@ -152,20 +116,13 @@
         ctx.beginPath(); ctx.moveTo(cx + ux * r0, cy + uy * r0); ctx.lineTo(cx + ux * r1, cy + uy * r1); ctx.stroke();
       }
     }
-    moonA = (moonA + dt * (0.12 + speed * 0.8)) % TAU;       // a small moon circling the planet
-    const moonX = cx + Math.cos(moonA) * R * 1.75, moonY = cy + Math.sin(moonA) * R * 0.5 - Math.cos(moonA) * R * 0.18;
-    const moonR = R * (0.055 + 0.015 * Math.sin(moonA));
-    if (!(Math.sin(moonA) < 0 && Math.hypot(moonX - cx, moonY - cy) < R)) {
-      ctx.globalAlpha = 1; glow(ctx, moonX, moonY, moonR * 3, "rgba(167,139,250,.45)");
-      ctx.fillStyle = "#c4b5fd"; ctx.beginPath(); ctx.arc(moonX, moonY, moonR, 0, TAU); ctx.fill();
-    }
-    for (const d of dust) {                                  // dust on a tilted ring, like around a planet
+    for (const d of dust) {                                  // dust on a tilted ring around the orb
       d.a = (d.a + dt * speed * d.v) % TAU;
       const r = R * d.r * pull * (1 + level * 0.12);
       const x = cx + Math.cos(d.a) * r * 1.35;
       const y = cy + Math.sin(d.a) * r * 0.38 + Math.cos(d.a) * r * 0.22 + d.tilt * R * 4;
       const behind = Math.sin(d.a) < 0;
-      if (behind && Math.hypot(x - cx, y - cy) < R) continue;  // hidden behind the planet
+      if (behind && Math.hypot(x - cx, y - cy) < R) continue;  // hidden behind the orb
       ctx.globalAlpha = Math.min(1, light * (behind ? 0.35 : 0.85) * (0.7 + level));
       ctx.fillStyle = d.color;
       ctx.beginPath(); ctx.arc(x, y, d.size * (behind ? 0.7 : 1.1), 0, TAU); ctx.fill();
